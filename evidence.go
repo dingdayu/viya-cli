@@ -84,7 +84,13 @@ func collectComputeOutput(ctx context.Context, client *viya.Client, sessionID, j
 			part.Error = fmt.Sprintf("page starts at %d, expected %d", page.Start, start)
 			return text, part, diagnostics, nil
 		}
-		if page.Count > 0 {
+		if page.CountPresent && !page.CountNull {
+			if page.Count < 0 {
+				text := strings.Join(lines, "\n")
+				part := evidenceTextPart(text, evidencePartial, "typed")
+				part.Error = fmt.Sprintf("page at offset %d reports a negative count: %d", start, page.Count)
+				return text, part, diagnostics, nil
+			}
 			if count < 0 {
 				count = page.Count
 			} else if page.Count != count {
@@ -116,7 +122,7 @@ func collectComputeOutput(ctx context.Context, client *viya.Client, sessionID, j
 			diagnostics = append(diagnostics, typedLineDiagnostics(item, len(lines))...)
 		}
 		collected := len(lines)
-		if count > 0 && collected > count {
+		if count >= 0 && collected > count {
 			text := strings.Join(lines, "\n")
 			part := evidenceTextPart(text, evidencePartial, "typed")
 			part.Error = fmt.Sprintf("collected %d lines but the reported count is %d; the collection is inconsistent", collected, count)
@@ -145,10 +151,13 @@ func collectComputeOutput(ctx context.Context, client *viya.Client, sessionID, j
 
 	text := strings.Join(lines, "\n")
 	status := evidenceComplete
-	if count > 0 && len(lines) != count {
+	if count >= 0 && len(lines) != count {
 		status = evidencePartial
 	}
-	if len(lines) == 0 && count <= 0 {
+	if len(lines) == 0 && count == 0 {
+		status = evidenceEmpty
+	}
+	if len(lines) == 0 && count < 0 {
 		// Some deployments return a text body with HTTP 200 for the typed
 		// Accept. An empty typed page is not proof of an empty log; try the
 		// documented text representation once before declaring it empty.
@@ -211,12 +220,12 @@ func diagnosticPrefixSeverity(line string, includeNotes bool) string {
 	}
 }
 
-func getComputeOutputPage(ctx context.Context, client *viya.Client, sessionID, jobID, kind string, start int) (viya.ComputeLogLinesResponse, error) {
+func getComputeOutputPage(ctx context.Context, client *viya.Client, sessionID, jobID, kind string, start int) (viya.ComputeOutputPage, error) {
 	opts := viya.ListOptions{Start: start, Limit: computeEvidencePageSize}
 	if kind == "listing" {
-		return client.GetComputeJobListingPage(ctx, sessionID, jobID, opts)
+		return client.GetComputeJobListingPageWithMetadata(ctx, sessionID, jobID, opts)
 	}
-	return client.GetComputeJobLogPage(ctx, sessionID, jobID, opts)
+	return client.GetComputeJobLogPageWithMetadata(ctx, sessionID, jobID, opts)
 }
 
 func collectComputeOutputTextFallback(ctx context.Context, client *viya.Client, sessionID, jobID, kind string, typedErr error) (string, evidencePart, []sasDiagnostic, error) {

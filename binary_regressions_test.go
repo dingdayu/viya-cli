@@ -7,12 +7,30 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestBinaryComputeCountMismatchFailsStrictQC(t *testing.T) {
 	binary := buildCLIBinary(t)
+	for _, tc := range []struct {
+		name, countField string
+		wantPartial      bool
+	}{
+		{"decreased", `"count":2,`, true},
+		{"explicit-zero", `"count":0,`, true},
+		{"omitted", "", false},
+		{"null", `"count":null,`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testBinaryComputeCount(t, binary, tc.countField, tc.wantPartial)
+		})
+	}
+}
+
+func testBinaryComputeCount(t *testing.T, binary, countField string, wantPartial bool) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -26,7 +44,7 @@ func TestBinaryComputeCountMismatchFailsStrictQC(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","jobConditionCode":0}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/log":
 			if r.URL.Query().Get("start") == "2" {
-				_, _ = w.Write([]byte(`{"count":2,"start":2,"limit":2,"items":[{"type":"line","line":"three"}]}`))
+				_, _ = w.Write([]byte(`{` + countField + `"start":2,"limit":2,"items":[{"type":"line","line":"three"}]}`))
 			} else {
 				_, _ = w.Write([]byte(`{"count":3,"start":0,"limit":2,"items":[{"type":"line","line":"one"},{"type":"line","line":"two"}]}`))
 			}
@@ -43,15 +61,19 @@ func TestBinaryComputeCountMismatchFailsStrictQC(t *testing.T) {
 	stdout, _, code := runBinary(t, binary, env,
 		"run", "--base-url", server.URL, "--access-token", "t", "--session-id", "session-1",
 		"--qc", "strict", "-o", "json", "--code", "data _null_; run;")
-	if code == 0 {
-		t.Fatalf("run exit code = 0, want failure; stdout=%s", stdout)
+	if (code != 0) != wantPartial {
+		t.Fatalf("run exit code = %d, want failure %t; stdout=%s", code, wantPartial, stdout)
 	}
 	var runResult runResult
 	if err := json.Unmarshal([]byte(stdout), &runResult); err != nil {
 		t.Fatalf("decode run result: %v; stdout=%s", err, stdout)
 	}
-	if runResult.Evidence.Log.Status != evidencePartial || runResult.QC.Status == qcPassed {
-		t.Fatalf("run result = %#v, want partial log and failed QC", runResult)
+	wantEvidence := evidenceComplete
+	if wantPartial {
+		wantEvidence = evidencePartial
+	}
+	if runResult.Evidence.Log.Status != wantEvidence || (runResult.QC.Status == qcPassed) == wantPartial {
+		t.Fatalf("run result = %#v, want %s evidence", runResult, wantEvidence)
 	}
 
 	workflowPath := filepath.Join(t.TempDir(), "workflow.yaml")
@@ -66,15 +88,15 @@ steps:
 	stdout, _, code = runBinary(t, binary, env,
 		"workflow", "--base-url", server.URL, "--access-token", "t", "--session-id", "session-1",
 		"--qc", "strict", "-o", "json", "run", "--file", workflowPath)
-	if code == 0 {
-		t.Fatalf("workflow exit code = 0, want failure; stdout=%s", stdout)
+	if (code != 0) != wantPartial {
+		t.Fatalf("workflow exit code = %d, want failure %t; stdout=%s", code, wantPartial, stdout)
 	}
 	var workflowResult workflowRunResult
 	if err := json.Unmarshal([]byte(stdout), &workflowResult); err != nil {
 		t.Fatalf("decode workflow result: %v; stdout=%s", err, stdout)
 	}
-	if workflowResult.OK || workflowResult.QC.Status == qcPassed {
-		t.Fatalf("workflow result = %#v, want failure", workflowResult)
+	if workflowResult.OK == wantPartial || (workflowResult.QC.Status == qcPassed) == wantPartial {
+		t.Fatalf("workflow result = %#v, want failure %t", workflowResult, wantPartial)
 	}
 	if len(workflowResult.Steps) == 0 {
 		t.Fatalf("workflow result has no steps: %#v", workflowResult)
@@ -83,8 +105,8 @@ steps:
 	for len(step.Children) > 0 {
 		step = step.Children[0]
 	}
-	if step.Evidence.Log.Status != evidencePartial {
-		t.Fatalf("workflow step evidence = %#v, want partial log", step)
+	if step.Evidence.Log.Status != wantEvidence {
+		t.Fatalf("workflow step evidence = %#v, want %s log", step, wantEvidence)
 	}
 }
 
@@ -154,45 +176,63 @@ func TestBinaryBatchCollectionRejectsInvalidAndTimedOutFiles(t *testing.T) {
 		}
 	})
 
-	t.Run("run-keeps-file-set", func(t *testing.T) {
-		deleted := false
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch {
-			case r.Method == http.MethodPost && r.URL.Path == "/batch/fileSets":
-				_, _ = w.Write([]byte(`{"id":"fs-1"}`))
-			case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/batch/fileSets/fs-1/files/"):
-				w.WriteHeader(http.StatusNoContent)
-			case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
-				_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
-			case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
-				_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","returnCode":0}`))
-			case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/ae.rtf":
-				w.Header().Set("Content-Type", "text/html")
-				_, _ = w.Write([]byte(`<html>not the expected file</html>`))
-			case r.Method == http.MethodDelete:
-				deleted = true
-				w.WriteHeader(http.StatusNoContent)
-			default:
-				t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+	for _, tc := range []struct {
+		name, mediaType, contentRange, body string
+		status                              int
+	}{
+		{"html", "text/html", "", "<html>not the expected file</html>", http.StatusOK},
+		{"206", "application/rtf", "", "{\\rtf1\\ansi valid fragment}", http.StatusPartialContent},
+		{"content-range", "application/rtf", "bytes 0-26/100", "{\\rtf1\\ansi valid fragment}", http.StatusOK},
+	} {
+		t.Run("run-keeps-file-set-"+tc.name, func(t *testing.T) {
+			var deleted atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/batch/fileSets":
+					_, _ = w.Write([]byte(`{"id":"fs-1"}`))
+				case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/batch/fileSets/fs-1/files/"):
+					w.WriteHeader(http.StatusNoContent)
+				case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
+					_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
+					_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","returnCode":0}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/ae.rtf":
+					w.Header().Set("Content-Type", tc.mediaType)
+					if tc.contentRange != "" {
+						w.Header().Set("Content-Range", tc.contentRange)
+					}
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+				case r.Method == http.MethodDelete:
+					deleted.Store(true)
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer server.Close()
+			artifactDir := t.TempDir()
+			out, _, code := runBinary(t, binary, env,
+				"batch", "--base-url", server.URL, "--access-token", "t", "--timeout", "2s", "-o", "json",
+				"run", "--code", "data _null_; run;", "--context-id", "ctx-1",
+				"--artifact-dir", artifactDir, "--expect-file", "ae.rtf")
+			if code == 0 || deleted.Load() {
+				t.Fatalf("code=%d deleted=%t stdout=%s, want kept file set", code, deleted.Load(), out)
 			}
-		}))
-		defer server.Close()
-		out, _, code := runBinary(t, binary, env,
-			"batch", "--base-url", server.URL, "--access-token", "t", "--timeout", "2s", "-o", "json",
-			"run", "--code", "data _null_; run;", "--context-id", "ctx-1",
-			"--artifact-dir", t.TempDir(), "--expect-file", "ae.rtf")
-		if code == 0 || deleted {
-			t.Fatalf("code=%d deleted=%t stdout=%s, want kept file set", code, deleted, out)
-		}
-		var result batchRunResult
-		if err := json.Unmarshal([]byte(out), &result); err != nil {
-			t.Fatalf("decode result: %v; stdout=%s", err, out)
-		}
-		if !result.FileSetKept || result.FileSetID != "fs-1" || result.JobID != "job-1" || result.Deliverables.Status == deliverableCollected {
-			t.Fatalf("result = %#v, want kept file set and recovery IDs", result)
-		}
-	})
+			var result batchRunResult
+			if err := json.Unmarshal([]byte(out), &result); err != nil {
+				t.Fatalf("decode result: %v; stdout=%s", err, out)
+			}
+			if !result.FileSetKept || result.FileSetID != "fs-1" || result.JobID != "job-1" ||
+				result.Deliverables.Status != deliverableIncomplete {
+				t.Fatalf("result = %#v, want kept file set and recovery IDs", result)
+			}
+			if _, err := os.Stat(filepath.Join(artifactDir, "files", "ae.rtf")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected final file, stat error: %v", err)
+			}
+		})
+	}
 }
 
 func TestBinaryReportsMismatchAndPendingPreview(t *testing.T) {
