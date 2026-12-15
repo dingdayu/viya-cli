@@ -1,0 +1,30 @@
+version: 2
+project_name: viya-cli
+
+builds:
+  - main: .
+    binary: viya-cli
+    goos: [linux]
+    goarch: [amd64]
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath, -mod=readonly]
+    mod_timestamp: '{{ .CommitTimestamp }}'
+    ldflags:
+      - -s -w -X main.version=v{{ .Version }} -X main.commit={{ .FullCommit }} -X main.buildDate={{ .CommitDate }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: '{{ .ProjectName }}_v{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    files:
+      - README.md
+      - README.zh.md
+      - LICENSE
+
+checksum:
+  algorithm: sha256
+  name_template: '{{ .ProjectName }}_v{{ .Version }}_linux_amd64.tar.gz.sha256'
+
+changelog:
+  disable: true
+release:
+  disable: true

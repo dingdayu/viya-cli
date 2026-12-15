@@ -1,0 +1,14 @@
+version: 1
+templateReportId: 00000000-0000-0000-0000-000000000000
+targetFolder: /folders/folders/@myFolder
+name: Synthetic Visit Monitoring - QC
+originalDataSource:
+  server: cas-shared-default
+  library: Public
+  table: TEMPLATE_VISIT_MISSING
+dataSource:
+  server: cas-shared-default
+  library: Public
+  table: SYNTHETIC_VISIT_MISSING
+parameters:
+  P_VALUE: "0.05"

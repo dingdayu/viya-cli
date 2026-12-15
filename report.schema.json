@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dingdayu/viya-cli/main/report.schema.json",
+  "title": "viya-cli Visual Analytics dashboard spec",
+  "description": "Version 1 declarative dashboard spec. Template mode derives the report with changeData; from-scratch mode is limited to approved summary data and barChart, pieChart, and listTable objects.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name"],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Spec schema version."
+    },
+    "templateReportId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Approved Visual Analytics report ID to derive from. Template mode."
+    },
+    "targetFolder": {
+      "type": "string",
+      "description": "Destination folder URI, for example /folders/folders/@myFolder."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "New report name. Conflicts fail; the command never overwrites."
+    },
+    "dataSource": {
+      "$ref": "#/$defs/dataSource"
+    },
+    "originalDataSource": {
+      "$ref": "#/$defs/dataSource",
+      "description": "Template mode only: the exact template data source replaced by changeData. Required when templateReportId and dataSource are both set."
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Report parameter names and string values."
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "position": { "type": "string" }
+        }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["barChart", "pieChart", "listTable"]
+          },
+          "name": { "type": "string" },
+          "label": { "type": "string" },
+          "page": { "type": "string" },
+          "dataSource": { "type": "string" },
+          "dataRoles": { "type": "object" }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["templateReportId", "dataSource"]
+      },
+      "then": { "required": ["originalDataSource"] }
+    },
+    {
+      "if": { "required": ["templateReportId"] },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["pages"] },
+            { "required": ["objects"] }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "dataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server", "library", "table"],
+      "properties": {
+        "server": { "type": "string", "minLength": 1 },
+        "library": { "type": "string", "minLength": 1 },
+        "table": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

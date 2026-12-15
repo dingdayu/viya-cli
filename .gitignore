@@ -1,0 +1,5 @@
+/viya-cli
+/dist/
+/coverage.out
+/go.work
+/go.work.sum

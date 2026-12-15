@@ -1,0 +1,160 @@
+name: Release draft
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+
+jobs:
+  build:
+    if: github.repository == 'dingdayu/viya-cli' && github.ref_protected && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      archive: ${{ steps.source.outputs.archive }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the protected tag to the reviewed source
+        id: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/tags/$GITHUB_REF_NAME" ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$(git rev-parse "$GITHUB_REF^{commit}")"
+          test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          git merge-base --is-ancestor "$commit" origin/main
+          grep -Fxq "## $GITHUB_REF_NAME" CHANGELOG.md
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "archive=viya-cli_${GITHUB_REF_NAME}_linux_amd64.tar.gz" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Check clean module with the released SDK
+        run: bash scripts/check.sh
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+      - name: Build once and generate the SHA-256 checksum
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.18.0
+          args: release --clean --skip=publish
+        env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+      - name: Smoke test the release archive outside the checkout
+        run: bash scripts/smoke-archive.sh "dist/$ARCHIVE" "$GITHUB_REF_NAME" "$COMMIT"
+        env:
+          ARCHIVE: ${{ steps.source.outputs.archive }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-release
+          path: |
+            dist/${{ steps.source.outputs.archive }}
+            dist/${{ steps.source.outputs.archive }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-release
+          path: assets
+      - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+        with:
+          cosign-release: v3.0.5
+      - name: Sign the archive and test verification failures
+        working-directory: assets
+        env:
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+        run: |
+          set -euo pipefail
+          test "$(sha256sum -- "$ARCHIVE")" = "$(cat -- "$ARCHIVE.sha256")"
+          bundle="$ARCHIVE.sigstore.json"
+          cosign sign-blob --yes --oidc-provider github-actions --bundle "$bundle" "$ARCHIVE"
+
+          verify() {
+            cosign verify-blob --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "$1" --bundle "$2" "$3"
+          }
+          expect_rejected() {
+            if verify "$@"; then
+              echo 'Unexpected successful signature verification' >&2
+              exit 1
+            fi
+          }
+
+          identity="https://github.com/dingdayu/viya-cli/.github/workflows/release.yml@$GITHUB_REF"
+          verify "$identity" "$bundle" "$ARCHIVE"
+          expect_rejected "${identity/viya-cli/other-repo}" "$bundle" "$ARCHIVE"
+          expect_rejected "${identity/release.yml/other.yml}" "$bundle" "$ARCHIVE"
+          expect_rejected "${identity}.wrong" "$bundle" "$ARCHIVE"
+
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cp "$ARCHIVE" "$work/changed.tar.gz"
+          printf 'changed' >> "$work/changed.tar.gz"
+          test "$(sha256sum < "$ARCHIVE")" != "$(sha256sum < "$work/changed.tar.gz")"
+          expect_rejected "$identity" "$bundle" "$work/changed.tar.gz"
+
+          # A real, unrelated test bundle; this local key never uses OIDC or a log.
+          openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/key.pem"
+          openssl pkey -in "$work/key.pem" -pubout -out "$work/pub.pem"
+          openssl dgst -sha256 -sign "$work/key.pem" "$work/changed.tar.gz" |
+            base64 -w0 > "$work/signature.base64"
+          cosign bundle create --ignore-tlog --key "$work/pub.pem" \
+            --artifact "$work/changed.tar.gz" --signature "$work/signature.base64" --out "$work/wrong.sigstore.json"
+          expect_rejected "$identity" "$work/wrong.sigstore.json" "$ARCHIVE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-release
+          path: assets/
+          if-no-files-found: error
+          retention-days: 30
+
+  draft:
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-release
+          path: assets
+      - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+        with:
+          cosign-release: v3.0.5
+      - name: Stage and verify assets without publishing
+        run: bash scripts/stage-release.sh "$GITHUB_REF_NAME" "$COMMIT" assets
+        env:
+          COMMIT: ${{ needs.build.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
