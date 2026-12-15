@@ -17,49 +17,59 @@ The CLI reuses the `github.com/dingdayu/go-viya` typed client, context
 handling, pagination, typed errors, and same-origin hyperlink checks. It does not
 replace SAS Studio as the flow editor or Viya Job Execution as the scheduler.
 
+[Install](#install) · [Quick start](#quick-start) · [Choose a command](#choose-a-command) · [Agent guide](SKILLS.md) · [Contribute](CONTRIBUTING.md)
+
 ## Install
 
-**Release status:** The standalone CLI is preparing its first RC. Source
-builds require go-viya `v1.1.0`; the download commands apply once the signed
-RC is published.
+Follow the [installation and sign-in guide](https://github.com/dingdayu/viya-cli/blob/main/docs/install.md)
+for version checks, signed archives, Windows/Linux source builds, upgrades, and
+authentication. Published archives, when available, are listed under
+[GitHub Releases](https://github.com/dingdayu/viya-cli/releases).
+The project is preparing its first release. Current packaging targets Linux
+amd64; see the guide for a Windows source build and the verification matrix for
+deployment-specific capabilities.
 
-Use the Linux amd64 archive from [GitHub Releases](https://github.com/dingdayu/viya-cli/releases).
-In an empty directory, use `gh` and Cosign v3.0.5 to verify the signature and
-checksum before extraction. The first candidate tag is shown below.
+**Setting up with an Agent?** Copy this prompt:
 
-```bash
-(
-  set -eu
-  tag=v1.0.0-rc.1
-  archive="viya-cli_${tag}_linux_amd64.tar.gz"
-  gh release download "$tag" --repo dingdayu/viya-cli \
-    --pattern "$archive" --pattern "$archive.sha256" --pattern "$archive.sigstore.json"
-  cosign verify-blob --bundle "$archive.sigstore.json" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity "https://github.com/dingdayu/viya-cli/.github/workflows/release.yml@refs/tags/$tag" \
-    "$archive"
-  test "$(sha256sum -- "$archive")" = "$(cat -- "$archive.sha256")"
-  tar -xzf "$archive"
-  ./viya-cli --version
-  ./viya-cli skills install --project
-)
+```text
+Read https://github.com/dingdayu/viya-cli/blob/main/docs/install.md. Check this machine for viya-cli, install it for my user if missing, and verify the executable. Keep a working installation unless I request an upgrade. Check SAS Viya sign-in readiness and guide me through any required login without asking for secrets in chat.
 ```
 
-Once the CLI tag is available, source installation is also supported:
+## Quick start
 
-```bash
-GOWORK=off go install github.com/dingdayu/viya-cli@v1.0.0-rc.1
+Start in a disposable working directory. The first two commands are local. Use
+an authorized SAS Viya environment for the remaining commands; replace
+`clinical` with the profile you set up in the installation guide and
+`YOUR_COMPUTE_CONTEXT` with a context from the third command.
+
+```text
+viya-cli version -o json
+viya-cli auth status --profile clinical -o json
+viya-cli compute contexts --profile clinical -o json
+viya-cli run --profile clinical --context-name YOUR_COMPUTE_CONTEXT --code "data _null_; put 'viya-cli synthetic smoke'; run;" --artifact-dir ./artifacts/smoke-001 -o json
 ```
 
-From a checkout, use `GOWORK=off go build .` (requires published SDK v1.1.0).
-See the [release runbook](docs/release.md) for draft acceptance and recovery.
+The last command submits SAS code that only emits a synthetic log message. For
+context names containing spaces, quote the name. Inspect `status`, `qc.status`,
+and `evidence.log.status`, then `result.json`, `manifest.json`, and any collected
+`log.txt` in the artifact directory. Use a new directory for another attempt.
+An execution or log-gate pass does not establish that TFL files were collected
+or that their numbers passed independent statistical review.
+
+If the local wait ends early, keep the IDs and use
+`viya-cli recover --run-record <artifact-dir>` for read-only recovery bound to
+the original environment. `session evidence`, `batch collect`, and
+`job status/log` remain explicit by-ID manual entry points. Do not resubmit just
+to find out whether an earlier job ran. See [Agent operation](SKILLS.md) for setup and
+recovery guidance that also works without a source checkout.
 
 ## Authentication and environment
 
-Humans should complete the official login in their own terminal:
+Complete the official login in your own terminal. Use `auth loginCode` for
+browser authorization when supported by your deployment:
 
 ```bash
-sas-viya auth login --profile clinical
+sas-viya --profile clinical auth loginCode
 viya-cli auth status --profile clinical
 ```
 
@@ -98,8 +108,8 @@ Discover Compute contexts without creating a session:
 viya-cli compute contexts -o json
 ```
 
-Resolution priority is flags, workflow project config, user config, environment,
-then profile. An explicit `--context-name` is not overridden by a lower-priority
+Resolution priority is flags, the plan/project run defaults, environment, then
+profile. An explicit `--context-name` is not overridden by a lower-priority
 ID. Ambiguous names stop and list candidates. With no selector and several
 contexts, the CLI stops instead of choosing the first one.
 
@@ -108,19 +118,21 @@ contexts, the CLI stops instead of choosing the first one.
 | Task | Command | Execution model |
 | --- | --- | --- |
 | Run one SAS program now | `run` | Synchronous Compute job in a session |
-| Run Git-managed SAS steps | `workflow` | Local YAML/JSON plan, one Compute job per step |
-| Submit ad hoc asynchronous code | `jobs submit` | Job Execution service |
-| Run an already deployed Studio flow | `jobs execute --request-id <id>` | Persisted Job Execution request |
+| Run a checked DAG of SAS steps | `compute plan run` | Versioned YAML/JSON plan, one Compute job per task |
+| Inspect a project and NAS mapping | `project check` | Offline manifest + storage resolution |
+| Submit ad hoc asynchronous code | `job submit` | Job Execution service |
+| Run an already deployed Studio flow | `job execute --request-id <id>` | Persisted Job Execution request |
 | Isolated launcher + file set | `batch run` | Batch context, file set, STDOUT/STDERR/files |
-| Recover Batch files | `batch collect` | Existing file set; never resubmits |
-| Recover Compute evidence | `session evidence` | Existing session/job ID; never resubmits |
+| Recover from a run record | `recover --run-record <dir-or-file>` | Read-only recovery bound to original environment/project/backend |
+| Recover Batch files | `batch collect` | Existing file set; never resubmits; formal gate requires job/log/files |
+| Recover Compute evidence | `session evidence` | Manual by-ID entry point; not bound to original environment |
 | Review Studio-generated code | `studio export-code` | Writes code only; never executes |
-| Create a dashboard from an approved template | `reports plan` / `reports create` | Visual Analytics report operations |
-| Render a dashboard | `reports preview` | PNG/PDF, optional object scope |
+| Create a report from an approved template | `va plan` / `va create` | Visual Analytics report operations |
+| Render a report | `va preview` | PNG/PDF, optional object scope |
 
-`run`/`workflow` use Compute sessions. `jobs` uses Job Execution. `batch` needs a
-Batch context and file set and cannot share WORK or macros. `reports` writes
-Visual Analytics reports, not ODS TLF files.
+`run` and `compute plan run` use Compute sessions. `job` uses Job Execution.
+`batch` needs a Batch context and file set and cannot share WORK or macros. `va`
+writes SAS Visual Analytics reports, not ODS TFL files.
 
 ## Run, QC, and evidence
 
@@ -134,16 +146,17 @@ The result separates execution, QC, and evidence:
 - `status`: `succeeded`, `warning`, `failed`, `canceled`, `timedOut`, `unknown`
 - `qc.status`: `passed`, `failed`, `incomplete`, `not_run`
 - `evidence.log.status`: `complete`, `partial`, `empty`, `missing`, `not_requested`
-- `jobConditionKnown` and `syscc`: unknown SYSCC is not reported as 0
+- `jobConditionKnown` and `syscc`: unknown SYSCC is not reported as 0;
+SYSCC=4 is a warning and SYSCC=8/12 is an error
 - `diagnostics`, `warnings`, `resume`, `artifactDir`, `errorCode`, `phase`
 
-JSON is bounded by default: raw log and listing text are collected for QC and
-artifacts but included only with `--include-output` (or printed in text mode
-with `--print-log`).
+`run` omits raw log and listing text from JSON unless `--include-output` is
+set. `--print-log` prints the collected log/listing in text mode, including
+when the run fails; the artifact directory retains the same evidence.
 
 Default QC is `errors`: a Compute job that reports `completed` but whose log has
 a SAS `ERROR` fails. `--qc warnings` (or the legacy `--fail-on-warning`) also
-fails on warnings. Remote warnings (SYSCC=1 or a Compute warning state) follow
+fails on warnings. Remote warnings (SYSCC=4 or 1, or a Compute warning state) follow
 the same gate: `errors` reports them without failing, while `warnings` and
 `strict` fail. `--qc strict` requires complete log evidence and a reported
 `jobConditionCode`; an absent SYSCC is unknown, not zero. `--qc off` records
@@ -169,64 +182,207 @@ they are not a tamper-proof audit system or a regulatory release approval.
 
 ```bash
 viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
-  --artifact-dir ./artifacts/tlf-001 \
+  --artifact-dir ./artifacts/tlf-001 --log-file program.log \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-The SAS program generates RTF/PDF with ODS. The CLI collects declared files from
-the Batch file set, verifies name/size/hash, and records the source job. Results
-separate SAS execution (`status`) from `deliverables` (`collected`, `missing`,
-`unreadable`, `incomplete`, `unsupported`). The file set is kept while a job may
-still use it, after a timeout or unknown state, and until expected files are
-collected. A completed job with missing output is not a deliverable success.
-`--expect-file` requires `--artifact-dir` and duplicate names are rejected before
-submission. Collection honors `--timeout`, streams with a local byte bound, and
-rejects HTML error pages, truncated responses, and invalid RTF/PDF signatures;
-such failures keep the file set and recovery IDs. `batch run` does not include
-STDOUT/STDERR in JSON unless `--include-output` is passed.
+Formal Batch delivery is distinct from an ordinary download. When expected
+files (`--expect-file` or `--expect-nas`) are declared, the run is a formal
+delivery: the CLI verifies that the Batch job record's `fileSetId` matches the
+file set it created, preserves the independent SAS log (`--log-file`,
+`--log-nas`, or the job record's `logFile`), and validates every required file
+(non-empty; complete PDF/RTF signatures; name/size/SHA-256). STDOUT/STDERR are
+not a substitute for the SAS log. If the association is unverified, the log is
+missing, or any expected file is missing/unreadable/invalid, the result fails
+with the accurate stage and the self-created file set is kept. Duplicate names,
+invalid names, and `--expect-file`/`--log-file` without `--artifact-dir` are
+rejected before submission.
 
-To recover a collection after a local timeout or interruption without
-resubmitting, use the file set and job IDs already recorded:
+`batch run` creates the file set, uploads the program, submits a Batch REST v1
+request, and records a run record before any remote resource is created. Before
+the job POST it persists `submissionStatus=submitting`; a pre-POST write failure
+prevents the POST, and a process killed after the server received the POST
+leaves `submitting`, which read-only recovery reports conservatively as
+`submission_unknown` without guessing or retrying. An explicit 4xx rejection is
+`submission_rejected`; a lost response or timeout is never treated as
+`not_submitted`. `manifest.json`, checkpoints, and `result.json` record the
+actual created `fileSetId` and `jobId`. Timeout/cancellation is a local wait
+stop, not proof of remote cancellation.
+The CLI does not switch adapters or backends after a failure: `--batch-adapter`
+accepts only the verified SDK `rest-v1` adapter, and starting a program from a
+NAS path is rejected as unsupported by that SDK request. Whether the target
+Batch version places `logFile`/`listFile`/`outputDir` in the file set is a
+deployment acceptance item.
+
+`batch run --project examples/project.yaml --mount shared=/mnt/...` reuses the
+project's `runs.batch` context defaults, binds declared Raw snapshots as
+SAS-side `VIYA_INPUT_<RAW>` paths (never uploads raw data), and supports mixing
+destinations explicitly: program by file set (or explicit unsupported NAS
+program flag), Raw left on NAS, TFL via file set (`--expect-file`) or NAS
+(`--expect-nas storage:path`), SAS log via file set (`--log-file`) or NAS
+(`--log-nas storage:path`). NAS outputs and SAS logs are resolved through the
+same project manifest and a per-run isolated directory; nested storage aliases,
+local mount aliases, log/output collisions, declared prefixes, and outputs
+overwriting project programs/macros/raw/shells are rejected in offline preflight.
+NAS program direct start, Batch v2 remote `logFile`/`listFile`/`outputDir`
+placement, and no-mount byte reading are not enabled until verified against the
+pinned SDK and target deployment; reference-only debugging remains separate
+from formal delivery and never switches adapters or resubmits on failure.
+
+To recover a formal collection after a local timeout without resubmitting:
 
 ```bash
 viya-cli batch collect --file-set fs-123 --job job-123 \
   --artifact-dir ./artifacts/tlf-001-recovery \
+  --log-file output/program.log \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-`batch collect` only reads the file set. It never creates a job, deletes a file
-set, or claims the original run succeeded.
+`batch collect` only reads the job record and file set; it never creates a job,
+deletes a file set, or claims the original run succeeded. Formal collection
+requires a recorded job ID whose `fileSetId` matches `--file-set`, an
+independent SAS log, and all expected files; a mismatch is rejected before any
+download, and missing association/log/download keeps the status non-zero.
+`--download-only` performs an ordinary download without claiming a verified
+job association or formal SAS log. `--expect-nas`/`--log-nas` use a project
+manifest and local mount; without a mount they are reference-only and do not
+pass formal delivery. Prefer starting recovery from the persisted run record
+with `viya-cli recover --run-record <artifact-dir>` (below). The by-ID
+`session evidence`, `job status/log`, and `batch collect` commands remain
+manual entry points; unlike `recover`, they are not bound to the original
+environment identity.
+## Shared project and NAS paths
 
-## Workflow plans
+`examples/project.yaml` is a versioned clinical project manifest
+(`kind: clinical-project`, `version: 1`). It records logical storage names and
+their SAS-side roots (`/pubdata/project/cm000/00000/demo`), program, macro, raw
+snapshot, and TFL shell references, expected outputs, run defaults, and review
+rules. It contains no credentials, tenant URL, client mount, or study rows.
+
+The same project has different local views:
+
+| Client | Example mapping |
+| --- | --- |
+| Linux NFS | `--mount shared=/mnt/sas/project/cm000/00000/demo` |
+| Windows SMB | `--mount shared=K:/project/cm000/00000/demo` |
+| UNC | `--mount shared=//fileserver/share/project/cm000/00000/demo` |
+| No mount | omit the mount; only server references are reported |
+
+`VIYA_CLI_STORAGE_MOUNTS="shared=/mnt/...,tfl=/mnt/..."` and
+`VIYA_CLI_MOUNT_SHARED` provide the same machine configuration without flags.
+Mappings are matched by storage name and relative path segment; the CLI never
+guesses that `/pubdata` exists locally. Mount roots are boundaries: `..`,
+Windows drive/UNC project paths, and symlinks that escape a mount are rejected.
+
+Path conflicts are checked after resolving project storage roots and mounts to
+the actual SAS-side path (and the local path when mapped), not just by
+`storage + relativePath`. Multiple readers of one path are allowed; two writers,
+a writer overwriting a program/raw/macro/shell/input, case/separator aliases,
+nested storage roots, recognized local mapping aliases, and file/directory
+prefix conflicts are rejected. Server-path conflicts are detected offline
+without any client mount. Local advisory locks are a local safety net only and
+are never presented as cross-machine NAS isolation.
+
+Existing `.sas` files keep their own path initialization, `%include`, and write
+logic. CLI-managed outputs (`allocation: run`, the default) receive a stable
+persisted run ID and are written under a run-specific directory `<dir>/<runId>/`;
+the intermediate files and downstream `from: task.output` inputs use that same
+resolved path. A rerun creates a new path; recovery reads the recorded old path.
+Fixed/external paths must be declared explicitly with `allocation: fixed` and
+`verify: reference`; the CLI does not rewrite the SAS body and records them as
+references rather than claiming this run produced the file. Temporary programs
+receive only SAS-side bindings (`VIYA_PROJECT_ROOT`, `VIYA_INPUT_<NAME>`, and
+per-output `VIYA_OUTPUT_DIR_<KEY>`/`VIYA_OUTPUT_PATH_<KEY>`/`VIYA_OUTPUT_FILE_<KEY>`;
+`VIYA_OUTPUT_DIR` is set only when all outputs share one directory). No Windows
+drive, UNC, or local path is injected into SAS code.
+
+`viya-cli project check --file examples/project.yaml -o json` validates the
+manifest offline and reports mapped and unmapped storages. Remote path
+resolution is separate from data discovery: for locally mapped CSV/XLSX raw
+snapshots it reports controlled, row-free field names, inferred types, labels
+when present, and missing counts; unmapped or SAS-only formats (for example
+`sas7bdat`) are explicitly `uncheckable`. Manifest declaration, local
+observation, and uncheckable data are reported separately; row values are never
+returned and the offline check makes no network calls or writes.
+## Compute plans
 
 ```bash
-viya-cli workflow validate --file workflow.yaml   # syntax and schema only
-viya-cli workflow check --file workflow.yaml      # files, paths, output conflicts
-viya-cli workflow run --file workflow.yaml --artifact-dir ./artifacts/wf-001 -o json
+viya-cli compute plan check --file examples/plan-reference.yaml -o json
+viya-cli compute plan check --file examples/plan.yaml \
+  --mount shared=/mnt/sas/project/cm000/00000/demo \
+  --mount tfl=/mnt/sas/project/cm000/00000/demo/tfl -o json
+viya-cli compute plan run --file examples/plan.yaml \
+  --mount shared=K:/project/cm000/00000/demo \
+  --mount tfl=K:/project/cm000/00000/demo/tfl \
+  --artifact-dir ./artifacts/tfl-001 -o json
 ```
 
-`workflow` is a local Git-managed Compute plan, not a Studio flow. Serial steps
-share the default session; isolated parallel branches get separate sessions.
-Shared sessions share WORK and macros. Output paths may not escape the plan
-directory, may not already exist, and may not be declared by two steps.
-Top-level `outputs` declare required remote files; because the Compute/workflow
-collection channel is not verified, the delivery is reported as `unsupported`
-and the command returns non-zero rather than claiming the files were collected.
-Use `batch run --expect-file` for verified ODS collection.
+`compute plan` is a versioned DAG (`kind: compute-plan`, `version: 1`), not a
+Studio flow, Job Flow, or GitHub Actions workflow. Nodes have stable `id`s and
+explicit `needs`; array order and coincident paths never imply a dependency.
+`check` is offline: it reads local files, resolves project paths, and prints the
+graph, sessions, programs, inputs, outputs, and capability limits without
+authentication, network, or writes. `run` reuses the same preflight and submits
+nothing when it fails (empty program, invalid path/binding, cycle, unknown
+reference, duplicate ID, resolved output conflict, unmapped declared input, or
+an unsatisfiable verification mode). With a local mapping, a missing declared
+input is an error; without a mapping the input is reported `unverified`, not
+missing.
 
-If a local wait stops, the workflow keeps its sessions and reports their IDs;
-`session evidence` can read the job log and listing later without resubmitting.
+Tasks run in isolated Compute sessions by default. To pass WORK or macros, give
+tasks the same explicit `session`; that group runs one job at a time and its
+members must be ordered by `needs`. Branches hand off through persisted data
+(named `inputs` such as `from: prepare.analysis`), not through a shared session.
+A task separates node execution (`executionStatus`), log gate
+(`logGateStatus`/`qc`), and artifacts (`artifactStatus`/`outputs`). A failed
+task blocks dependents while independent branches continue; a dependent task
+starts only when its explicit dependencies and required inputs satisfy the
+declared contract. Missing, unreadable, corrupt, or insufficiently verified
+inputs block the consumer and name the specific input. A reference path alone
+never allows a dependency: with no local mount, an in-pod SAS existence check
+may satisfy internal handoff, recorded separately from formal byte delivery.
+Only an exact single emitted marker in a complete SAS log is trusted; SAS source
+echoes, duplicate or conflicting markers, malformed markers, missing markers,
+and partial/missing logs block the dependent task.
 
+Outputs are project storage paths. CLI-managed outputs use the run-ID directory
+described above and carry explicit `declaredPath` (template), `path`/`serverPath`
+(actual resolved path), source, verification method, size, and SHA-256.
+`verify: bytes` requires a local mount; the CLI reads the bytes and rejects
+empty files and obviously corrupt PDF/RTF documents. Without a mount,
+`verify: reference` records the server path and states that no bytes were
+checked; it is not a formal byte-verified delivery. `role: intermediate` marks
+data handoff artifacts that are not TFL deliverables. A required output that
+cannot be verified fails before submission or blocks the consumer before any
+dependent job is submitted; sessions with recovery value are kept and cleanup
+status is reported without overwriting the original failure reason.
+
+`--include-output` includes raw log/listing text in the plan JSON; the default
+JSON omits it. Diagnostics include `logLine` (and legacy `line`); `sourceFile`
+and `sourceLine` are populated only from a verified mapping and left empty
+rather than guessed. A local wait stop keeps submitted job IDs and sessions and
+never resubmits automatically. A submission that returns no job ID is
+`submission_unknown`, also keeping its session.
+
+Batch remains a separate execution path. The verified SDK adapter sends Batch
+REST version 1 and cannot start a NAS program directly; file-set and NAS
+destination combinations are explicit as described above. The target Batch
+version's `logFile`/`listFile`/`outputDir` placement and permissions remain
+deployment acceptance items.
 ## Studio flows and code review
 
 ```bash
-viya-cli jobs requests --limit 20
-viya-cli jobs execute --request-id <id> --artifact-dir ./artifacts/flow-001 -o json
+viya-cli job requests --limit 20
+viya-cli job execute --request-id <id> --artifact-dir ./artifacts/flow-001 -o json
 ```
 
-`jobs execute` uses the official “submit the specified job request” operation.
+`job execute` uses the official “submit the specified job request” operation.
 It records the request ID, version/modified time, actual job ID, log evidence,
-and artifacts. When the job response includes a `jobRequest` snapshot, its
+and artifacts, and persists `submitting` before the job request POST. The pinned
+SDK does not expose the provider log media type; the CLI conservatively rejects
+obvious HTML/JSON error documents returned as the log and records the remaining
+provider-log evidence limitation explicitly rather than treating a GET 200 as a
+complete SAS log. When the job response includes a `jobRequest` snapshot, its
 version is compared with the pre-submit request; a mismatch is not verified.
 Without a snapshot, the result marks `requestVersionSource=pre-submit-read`
 instead of pretending the running version was observed. A local timeout,
@@ -247,13 +403,17 @@ execute, deploy, or modify the source. Generated code is for review and
 debugging; changing context, session, or external dependencies may make a rerun
 non-equivalent.
 
-## Visual Analytics dashboards
+## Visual Analytics reports (`va`)
 
 ```bash
-viya-cli reports plan --file dashboard.yaml -o json     # zero writes
-viya-cli reports create --file dashboard.yaml -o json
-viya-cli reports preview --id <report-id> --format png --out ./preview/dashboard.png
+viya-cli va plan --file report.yaml -o json     # zero writes
+viya-cli va create --file report.yaml -o json
+viya-cli va preview --id <report-id> --format png --out ./preview/report.png
 ```
+
+`va` is the SAS Visual Analytics report command. "Dashboard" describes a
+presentation, not a command or resource: the resource and JSON field stay
+`report`/`reportId`. VA output is separate from formal ODS TFL files.
 
 `plan` parses a versioned, declarative spec and prints the target folder, data
 source, parameters, object plan, writes, and capability boundaries. Without
@@ -276,7 +436,7 @@ note; it is never reported “verified usable”.
 
 From-scratch mode is limited to approved summary tables and `barChart`,
 `pieChart`, and `listTable` objects. Other object types are rejected as outside
-the verified capability boundary. `reports preview` supports PNG/PDF and an
+the verified capability boundary. `va preview` supports PNG/PDF and an
 optional object label. Unsupported filters and failed renders fail; there is no
 silent fallback to an unfiltered or whole-report export. A same-origin
 asynchronous export is reported as `pending` with the job location and no file;
@@ -284,7 +444,7 @@ a PNG signature without a complete image structure is not rendered. The CLI does
 not claim the dashboard is accepted until a bounded download of the expected
 media type succeeds and the persisted metadata/content can be verified.
 
-A dashboard is an operational/QC product. It is separate from formal ODS TLF
+A report is an operational/QC product. It is separate from formal ODS TLF
 files.
 
 ## Skills
@@ -304,37 +464,101 @@ reinstall is idempotent. OpenCode discovers directory skills as
 
 ## Output contract
 
-- Text is a bounded human summary: status, QC, diagnostics, IDs, artifact
-  location, and warnings. `--print-log` prints full log/listing text.
-- `-o json` is the stable machine interface. `schemaVersion` is versioned; new
-  fields may be added.
-- `ok` is not sufficient on its own. Check `status`, `qc.status`,
-  `evidence.*.status`, `deliverables`, `errorCode`, and `phase`.
+- Text is a human summary: status, QC, diagnostics, IDs, artifact location,
+  and warnings. For full evidence, use the artifact files when available.
+- `-o json` emits one parseable object for main paths even on preflight and
+  expected failures. Core action results use `schemaVersion: 1`; the contract
+  is [result.schema.json](result.schema.json) and covers `run`, Compute plan
+  check/run, Batch run/collect, Job Request execute, `recover`, and project
+  check. New fields may be added compatibly; incompatible meaning changes bump
+  `schemaVersion`.
+- `submissionStatus` distinguishes `not_submitted`, `submitting`,
+  `submission_rejected`, `accepted`, `submission_unknown`, and
+  `remote_terminated`. `recoveryStatus` distinguishes `query_succeeded`,
+  `still_running`, `execution_failed_evidence_complete`, `incomplete`, and
+  `submission_unknown`. `ok` is not sufficient on its own: check `status`,
+  `qc.status`, `evidence.*.status`, `deliverables`, `sourceVerification`,
+  `recoveryStatus`, `limitations`, `errorCode`, and `phase`.
+- Diagnostics separate `logLine` from `sourceFile`/`sourceLine`; a later error
+  never overwrites an earlier execution or collection reason.
 - Exit codes: 0 pass, 1 general failure, 2 usage/preflight, 3 authentication,
   4 QC gate, 5 artifact/evidence.
-- Raw file content (for example `files download`) is not a structured JSON
-  result.
+- Raw file content (for example `files download` and `job log` default) is not
+  a structured JSON result.
+
+## Run records and read-only recovery
+
+Every main execution path writes a non-secret `run-record.json` before creating
+remote resources (in `--artifact-dir`, or in the user state/cache directory
+when no artifact directory is given; its `nextStep` contains the concrete
+`viya-cli recover --run-record <path>` command) and updates it as soon as
+session, job, file set, or request IDs are known. Before any job POST it
+persists `submitting`; if that write fails, the POST is not sent. A process
+killed after the server received the POST leaves `submitting`, so the next
+read-only recovery conservatively reports `submission_unknown` and never
+retries, guesses an ID, or converts the state to `not_submitted`. The record
+stores the original QC policy and SYSCC/job-condition observations; legacy
+records without a policy do not fabricate QC pass/fail (QC remains
+`not_run` with an explicit limitation, while SYSCC=8 still cannot become
+`succeeded`).
+
+```bash
+viya-cli recover --run-record ./artifacts/tlf-001 \
+  --artifact-dir ./artifacts/tlf-001-recovery \
+  --mount shared=/new/linux/mount -o json
+```
+
+`recover` is read-only and validates record schema/version, endpoint,
+kind/backend consistency, and applicable project identity before constructing a
+client. Missing endpoint, invalid record, wrong environment/project/backend,
+and unsupported kind fail with zero network requests and
+`environmentVerified=false`. It then only reads existing Compute jobs/logs,
+Batch jobs/file sets, or Job Execution jobs/logs; it never submits, cancels,
+or deletes. A new local NAS mount may be supplied; the SAS-side paths, run ID,
+and original IDs stay unchanged.
+
+Recovery outcomes are explicit: `query_succeeded`, `still_running` (no
+in-progress log/output is accepted as final), `execution_failed_evidence_complete`
+(OK is false while evidence is complete), `incomplete`, and
+`submission_unknown`. Plan recovery writes each terminal task's actual log and
+listing under `<artifact-dir>/tasks/NN-<id>/` with evidence status, path, and
+SHA-256; JSON omits raw text unless `--include-output` is passed. Artifact or
+result persistence failure sets `artifactError`, keeps the original failure
+reason, exits non-zero, and never reports the evidence as preserved. When
+re-verifying NAS artifacts, a recorded original SHA-256 is preserved and the
+new observed SHA-256 is recorded and compared: a mismatch is reported as
+changed/inconsistent and new bytes are not attributed to the original job; a
+missing original hash is reported separately as a first read, not as verified
+against original evidence. Fixed or reference-only paths never prove
+provenance.
 
 ## Migration notes
 
-- `run` text output is now a summary. Use `--print-log` for the previous full
-  log/listing stream; JSON includes raw text only with `--include-output`.
-- `batch run` JSON no longer includes STDOUT/STDERR by default. Pass
-  `--include-output` for the previous behavior; use `batch collect` to recover
-  files without resubmitting.
+- `run` text output is a summary by default. `--print-log` prints the collected
+  log/listing, including on failure; JSON includes raw text only with
+  `--include-output`.
+- `batch run` JSON no longer includes STDOUT/STDERR by default. Formal Batch
+  delivery (declared expected files) now requires a verified job/file-set
+  association and an independent SAS log; use `--download-only` on
+  `batch collect` for an ordinary download. Use `recover --run-record` to
+  recover from persisted IDs without resubmitting.
+- CLI-managed plan outputs are placed in a per-run directory under the
+  declared path; declared templates are not written directly. Use
+  `allocation: fixed` + `verify: reference` for externally managed fixed paths.
 - Default QC now fails a completed Compute job with SAS `ERROR`. Use `--qc off`
   to restore diagnostic-only behavior.
-- `jobs cancel` updates job state (`PUT .../state?value=canceled`) instead of
+- `job cancel` updates job state (`PUT .../state?value=canceled`) instead of
   deleting the job record.
 - `session cleanup` previews by default; only `--apply` deletes.
   `--dry-run=false` alone is an error. Active sessions, other users' sessions,
   and sessions whose ownership cannot be verified are skipped.
-- With several visible Compute contexts and no selector, `run`/`workflow` now
-  stop and list candidates instead of choosing the first one.
+- With several visible Compute contexts and no selector, `run` and
+  `compute plan run` stop and list candidates instead of choosing the first one.
+- The top-level `reports` command is now `va`; resource names stay `report`.
 - `--artifact-dir` now requires a new or empty directory and takes a lock.
 - `auth status` now separates `ready` from `remoteVerified`; a missing endpoint
   or credentials returns a non-zero exit.
-- `reports` template mode requires `originalDataSource` when changing the data
+- `va` template mode requires `originalDataSource` when changing the data
   source, uses `changeData`, and rejects `pages`/`objects`.
 
 ## Target-environment verification matrix
@@ -347,8 +571,14 @@ must still be verified on the target SAS Viya version, license, and permissions:
 | Official `sas-viya` cache | Tolerant parser, profiles, expiry, read-only, mismatch tests | Exact path/format for the installed official CLI version |
 | Compute context/session | Priority, ambiguity, pair checks, session reuse | Whether the deployment exposes a session→context link |
 | Compute log/listing | Typed line types, paging, fallback, empty/missing/partial, duplicate/misaligned/short/interrupted pages | Media types and paging behavior of the target Compute version |
-| Job Execution | Request submit, request-version snapshot, state update, `logLocation`, same-origin, bounded wait failure | Provider log media type and async behavior |
-| Batch | Return-code presence, timeout keep, expected file collection, `batch collect` recovery | File set output layout and permissions |
+| Job Execution | Request submit, request-version snapshot, state update, `logLocation`, same-origin, bounded wait failure, conservative HTML/JSON error-log rejection | Provider log media type and async behavior; ambiguous non-HTML logs cannot be proven SAS logs because the pinned SDK does not expose media type |
+| Batch | Return-code presence, formal expected file/log/association checks, timeout keep, checkpoint IDs, response-loss no-retry, `batch collect` recovery, project/NAS path resolution (mocked) | REST v1 request version and `logFile`/`listFile`/`outputDir` placement, lockdown/permissions, NAS program start support, uploaded program / NAS Raw read / NAS TFL write / independent SAS log in file set mixed handoff |
+| Compute plan | Offline resolved server/local path conflicts, run-ID output isolation, fixed-reference semantics, DAG input gating, strict existence-marker parsing, session cleanup keep/decision, SYSCC=4 warning, `--include-output` | Real Compute session limits, media types, in-pod existence probe behavior, Windows SMB vs Linux NFS same snapshot and read-only recovery |
+| Project/NAS mapping and discovery | Segment mapping, no-mount reference, Windows drive/UNC rejection, symlink boundary, row-free CSV/XLSX discovery | Actual SMB/NFS mount semantics, Windows case behavior, SAS `sas7bdat` probe on authorized environment |
+| Run records and recovery | Pre-POST `submitting` persistence, rejected vs unknown, process kill after POST, durable IDs, missing-endpoint/wrong-backend zero-request validation, running vs failed-complete recovery, SYSCC/policy reuse and legacy no-QC fabrication, per-node log/listing persistence and `--include-output`, NAS original-hash comparison/first-read distinction, artifact write failure | Recovery against real retained sessions/file sets and target endpoint identity |
+| Result contract | JSON schema for run/plan/Batch/job/recover/project and actual mocked outputs validated; preflight error JSON | Any deployment-specific additional media/error fields |
+| Synthetic study | Actual CSV/XLSX snapshots, expected cells, SAP 4 subjects/8 visits, SAS `qc.sas` independently recomputes table denominators and listing cells from raw snapshots and compares actual cells; Go expected-file checks are auxiliary | Real SAS execution of the ODS and QC programs (including tampered denominator/visit/missing-value negative runs), visual review of ODS output, comparison with official `sas-viya` on the same synthetic task |
+| Windows | CI build/vet/test plus path/mount unit tests | Native install and a mounted-drive plan run (deployment matrix; local cross-build is not native CI) |
 | Studio code export | Request/response contract, empty-code refusal, no execution | `getGeneratedCode` availability, path semantics, reading-session side effects |
 | VA template create | Atomic `changeData` derivation, structured binding read-back, folder/ID/parameter checks | Report operation support, parameter observability, preview/PDF async |
 | Skill install | Files, idempotency, conflicts, OpenCode layout | OpenCode discovery in the user's installed version |
@@ -357,56 +587,112 @@ must still be verified on the target SAS Viya version, license, and permissions:
 
 This is the intended human/agent sequence on a target environment. All paths are
 local synthetic artifacts; never paste real tenant URLs, tokens, or study data.
+The repository examples read the actual `examples/raw/visits_2026-01-01.csv` and
+`demographics_2026-01-01.xlsx` snapshots, produce ODS TLF plus same-source
+structured cells, and the independent SAS `qc.sas` program recomputes table
+group denominators from raw demographics and listing cells from raw visits,
+checks 4 distinct subjects and 8 visits, and compares them with the actual
+table/listing cells; tampering a denominator, visit value, or missing value
+must fail. Go tests validating `examples/expected/` are auxiliary only and do
+not replace executing SAS. Automated checks cover counts and structured cells
+only; SAP interpretation, ODS appearance, and final approval still require
+human review.
 
 ```bash
 # 1. Human terminal: official login, then read-only inspection
-sas-viya auth login --profile clinical
+sas-viya --profile clinical auth loginCode
 viya-cli auth status --profile clinical
+viya-cli project check --file examples/project.yaml \
+  --mount shared=/mnt/sas/project/cm000/00000/demo -o json
 
 # 2. Choose a Compute context without creating a session
 viya-cli compute contexts -o json
 
-# 3. A failing program is evidence, not a pass
-viya-cli run --file program.sas --artifact-dir ./artifacts/run-001 -o json
+# 3. Offline preflight the synthetic diamond (zero remote requests)
+viya-cli compute plan check --file examples/plan.yaml \
+  --mount shared=/mnt/sas/project/cm000/00000/demo \
+  --mount tfl=/mnt/sas/project/cm000/00000/demo/tfl -o json
 
-# 4. Fix the program and rerun into a new directory
-viya-cli run --file program.sas --artifact-dir ./artifacts/run-002 --qc strict -o json
+# 4. Negative example: a failing program is evidence, not a pass
+viya-cli run --file examples/sas/negative-error.sas \
+  --artifact-dir ./artifacts/run-001 -o json
 
-# 5. ODS TLF delivery is collected from a Batch file set
+# 5. Fix and rerun into a NEW directory; inspect log, result, manifest
+viya-cli run --file examples/sas/negative-error.sas \
+  --artifact-dir ./artifacts/run-002 --qc strict -o json
+
+# 6. Run the checked synthetic study; outputs go to run-specific NAS dirs.
+#    Compare structured cells to examples/expected/ (missing value preserved).
+viya-cli compute plan run --file examples/plan.yaml \
+  --mount shared=/mnt/sas/project/cm000/00000/demo \
+  --mount tfl=/mnt/sas/project/cm000/00000/demo/tfl \
+  --artifact-dir ./artifacts/tfl-plan-001 -o json
+
+# 7. Read-only recovery after a local wait timeout: same environment/project,
+#    optionally a new NAS mapping; never resubmits.
+viya-cli recover --run-record ./artifacts/tfl-plan-001 \
+  --artifact-dir ./artifacts/tfl-plan-001-recovery \
+  --mount shared=/mnt/sas/project/cm000/00000/demo -o json
+
+# 8. Formal Batch delivery must preserve the independent SAS log too
 viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
-  --artifact-dir ./artifacts/tlf-001 \
+  --artifact-dir ./artifacts/tlf-001 --log-file output/program.log \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
-
-# 6. Human QC inspects the collected files and evidence; the CLI does not
-#    approve a submission.
 ```
 
 Deployed Studio flow and an approved dashboard template:
 
 ```bash
-viya-cli jobs requests --limit 20
-viya-cli jobs execute --request-id <request-id> --artifact-dir ./artifacts/flow-001 -o json
-viya-cli reports plan --file examples/dashboard.yaml --check -o json
-viya-cli reports create --file examples/dashboard.yaml -o json
-viya-cli reports preview --id <new-report-id> --format png --out ./preview/dashboard.png
+viya-cli job requests --limit 20
+viya-cli job execute --request-id <request-id> --artifact-dir ./artifacts/flow-001 -o json
+viya-cli va plan --file examples/report.yaml --check -o json
+viya-cli va create --file examples/report.yaml -o json
+viya-cli va preview --id <new-report-id> --format png --out ./preview/report.png
 ```
 
-If the flow exits due to a local timeout, use `session evidence` (Compute) or
-`jobs status`/`jobs log` (Job Execution) with the preserved IDs; do not
-resubmit. If Batch collection is interrupted, use `batch collect` with the
-preserved file-set ID. If preview returns `pending`, record the job reference
-and do not call the dashboard verified.
+If the flow exits due to a local timeout, use `recover --run-record <dir>` with
+the same target environment; `session evidence`, `job status`/`job log`, and
+`batch collect` remain explicit by-ID manual entry points but are not bound to
+the original environment. If preview returns `pending`, record the job
+reference and do not call the dashboard verified.
 
 ## Examples
 
 Synthetic data only. No real tenant URLs, credentials, study data, or production
 logs belong in this repository.
 
-- `examples/workflow.yaml`, `examples/workflow.json`: Compute workflow plans
-- `examples/dashboard.yaml`: Visual Analytics template spec
-- `report.schema.json`: dashboard spec schema
-- `workflow.schema.json`, `workflow-user.schema.json`: workflow schemas
+- `examples/plan.yaml`, `examples/plan.json`: the `prepare -> {table, listing} ->
+  qc` diamond reading the declared raw snapshots. Outputs use `verify: bytes`,
+  so `check` requires mounts; CLI-managed outputs are run-ID isolated.
+- `examples/plan-reference.yaml`: the same diamond with remote references, for a
+  client with no NAS mount.
+- `examples/project.yaml`: machine-independent storage roots, references, TFL
+  shells, run defaults, and review rules.
+- `examples/sap/syn-001-excerpt.md`: synthetic SAP excerpt and denominator rule.
+- `examples/shells/`: synthetic TFL shell excerpts for Table 14.1.1 and Listing 14.1.2.
+- `examples/raw/`: synthetic raw CSV and Excel (`.xlsx`) snapshots.
+- `examples/expected/`: independently derived structured cell expectations for
+  Table 14.1.1 and Listing 14.1.2.
+- `examples/macros/setup.sas`: synthetic shared macro template.
+- `examples/sas/`: synthetic programs used by the diamond and
+  `negative-error.sas` for failing/recovery drills.
+- `examples/report.yaml`: Visual Analytics template spec
+- `compute-plan.schema.json`, `project.schema.json`, `report.schema.json`,
+  `result.schema.json`: versioned input and result schemas
 - `skills/clinical-stats/`: embedded agent skill and references
 
-See [SKILLS.md](SKILLS.md) for the agent workflow and
-[llms.txt](llms.txt) for the compact agent index.
+## Help and contributing
+
+- **Installed but not connected?** Check the resolved profile with
+  `auth status -o json`. `ready` is local readiness; `remoteVerified` requires
+  `--check` against the intended environment. See the [sign-in guide](docs/install.md#4-connect-to-sas-viya).
+- **Compute context is ambiguous?** Use `compute contexts` with the same
+  profile, then pass the intended `--context-id` or `--context-name`.
+- **Need help or found a bug?** Search or open a [GitHub issue](https://github.com/dingdayu/viya-cli/issues).
+  Include the CLI version, platform, and a sanitized reproduction using
+  synthetic inputs. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+- **Changing the project?** Start with [CONTRIBUTING.md](CONTRIBUTING.md) and
+  [AGENTS.md](AGENTS.md). For an Agent using an installed binary, see
+  [SKILLS.md](SKILLS.md) or the compact [llms.txt](llms.txt) index.
+
+Licensed under the [MIT License](LICENSE). See the [Code of Conduct](CODE_OF_CONDUCT.md).

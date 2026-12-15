@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,9 @@ const (
 	deliverableCollected    = "collected"
 	deliverableMissing      = "missing"
 	deliverableUnreadable   = "unreadable"
+	deliverableInvalid      = "invalid"
+	deliverableChanged      = "changed"
+	deliverableObserved     = "observed"
 	deliverableIncomplete   = "incomplete"
 	deliverableUnsupported  = "unsupported"
 	deliverableNotRequested = "not_requested"
@@ -27,15 +31,21 @@ const (
 // distinct from SAS execution: a completed job with a missing TLF is not a
 // deliverable success.
 type deliverableFile struct {
-	Name      string `json:"name"`
-	Status    string `json:"status"`
-	Required  bool   `json:"required"`
-	Path      string `json:"path,omitempty"`
-	Size      int    `json:"size,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-	SourceJob string `json:"sourceJob,omitempty"`
-	Source    string `json:"source,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Name           string `json:"name"`
+	Status         string `json:"status"`
+	Required       bool   `json:"required"`
+	Path           string `json:"path,omitempty"`
+	ServerPath     string `json:"serverPath,omitempty"`
+	LocalPath      string `json:"localPath,omitempty"`
+	Size           int    `json:"size,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	SourceJob      string `json:"sourceJob,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Verification   string `json:"verification,omitempty"`
+	OriginalSHA256 string `json:"originalSha256,omitempty"`
+	ObservedSHA256 string `json:"observedSha256,omitempty"`
+	HashCheck      string `json:"hashCheck,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 type deliverableBundle struct {
@@ -221,6 +231,51 @@ func validateBatchDeliverable(name, contentType string, prefix, tail []byte, siz
 		}
 	}
 	return nil
+}
+
+// validateLocalContent reads a local deliverable's bounded prefix and tail and
+// validates emptiness and obvious PDF/RTF corruption. It does not prove a
+// statistical TFL is correct; it only rejects files that cannot be used as the
+// declared artifact.
+func validateLocalContent(localPath, name string, size int64) error {
+	if size <= 0 {
+		return fmt.Errorf("file %s is empty", localPath)
+	}
+	file, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	prefix := make([]byte, 1024)
+	n, err := file.Read(prefix)
+	if err != nil && n == 0 {
+		return err
+	}
+	prefix = prefix[:n]
+	var tail []byte
+	if size > 4096 {
+		if _, err := file.Seek(-4096, io.SeekEnd); err != nil {
+			return err
+		}
+		tail = make([]byte, 4096)
+		n, err = file.Read(tail)
+		if err != nil && n == 0 {
+			return err
+		}
+		tail = tail[:n]
+	} else {
+		if size > int64(len(prefix)) {
+			rest := make([]byte, size-int64(len(prefix)))
+			n, err = file.Read(rest)
+			if err != nil && n == 0 {
+				return err
+			}
+			tail = append(append([]byte(nil), prefix...), rest[:n]...)
+		} else {
+			tail = prefix
+		}
+	}
+	return validateBatchDeliverable(name, "", prefix, tail, size)
 }
 
 func minInt(a, b int) int {

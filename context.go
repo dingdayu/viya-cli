@@ -42,7 +42,7 @@ func contextSourceRank(source string) int {
 	switch source {
 	case "cli", "flag":
 		return contextSourceCLI
-	case "workflow", "project":
+	case "plan", "project":
 		return contextSourceProject
 	case "user":
 		return contextSourceUser
@@ -270,6 +270,7 @@ func newComputeCommand(ioStreams cliIO) *cobra.Command {
 	}
 	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
 	cmd.AddCommand(newComputeContextsCommand(ioStreams, opts))
+	cmd.AddCommand(newComputePlanCommand(ioStreams, opts))
 	return cmd
 }
 

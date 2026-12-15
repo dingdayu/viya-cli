@@ -1,5 +1,70 @@
 # Changelog
 
+## Unreleased
+
+- Replace `workflow` with the versioned `compute plan` DAG
+  (`kind: compute-plan`, `version: 1`): explicit `id`/`needs`, named inputs,
+  isolated sessions by default, ordered shared session groups, offline `check`,
+  and a `run` that refuses invalid graphs or unverifiable required deliveries
+  before submitting. There is no alias or migration from old workflow files.
+- Add `internal/plan` and `internal/project`, plus `project check` and
+  `compute-plan.schema.json` / `project.schema.json`. A project manifest stores
+  logical storage names and SAS server roots, never client mounts. Machine
+  mappings use `--mount`, `VIYA_CLI_STORAGE_MOUNTS`, or
+  `VIYA_CLI_MOUNT_<STORAGE>`; unmapped paths are never probed as `/pubdata`.
+- Rename the top-level `reports` command to `va` ("SAS Visual Analytics
+  reports"). Resource names and JSON stay `report`/`reportId`.
+- Treat SYSCC=4 as a warning instead of a failure; SYSCC=8/12 remains an error.
+- Print collected log/listing text on a failed `run` when `--print-log` (or an
+  output option that retains it) is active.
+- Add a synthetic `prepare -> {table, listing} -> qc` diamond, a no-mount
+  reference variant, project/plan schemas, and synthetic SAP/shell/raw/macro
+  samples.
+- Batch `--log-file` preserves the independent SAS log from the file set as
+  `log.txt` (STDOUT/STDERR are not a substitute); `batch collect --job` verifies
+  the job's `fileSetId` and records `sourceVerification`.
+- Check path conflicts after project/mount resolution on actual SAS-side paths
+  and recognized local mount aliases (multiple readers allowed; writers,
+  overwrites, case/separator aliases, nested roots, and file/directory prefixes
+  rejected). Add per-run output namespaces for CLI-managed plan and Batch
+  outputs, explicit `allocation: fixed` reference semantics, per-output macro
+  bindings, and empty/corrupt PDF/RTF rejection.
+- Separate Compute plan task execution, log gate, and artifact status; block
+  consumers on missing/unreadable/invalid/unverified inputs while independent
+  branches continue; support verified in-pod existence handoff without calling
+  it formal byte delivery; keep sessions with recovery value and preserve the
+  original failure reason; include raw logs only with `--include-output`.
+- Distinguish diagnostics `logLine` from verified `sourceFile`/`sourceLine`.
+- Add durable `run-record.json` before remote resource creation, immediate ID
+  updates/checkpoints (including actual created Batch `fileSetId`), response-loss
+  `submission_unknown` handling without retry, and read-only
+  `recover --run-record` with original environment/project/backend verification
+  and optional new local NAS mapping. Formal Batch delivery requires verified
+  job/file-set association, expected files, and independent SAS log; add
+  `--download-only`, `--project`/`--mount`, `--expect-nas`, and `--log-nas`.
+- Add `result.schema.json` versioned result contracts with actual-output tests,
+  parseable JSON failure objects, row-free project CSV/XLSX discovery separate
+  from path resolution, and a synthetic study using actual snapshots/expected
+  structured cells plus negative and recovery drills.
+- Harden read-only recovery: validate record version/environment/kind/backend
+  and applicable project identity with zero network requests; persist per-node
+  plan logs/listings with paths and hashes; honor `--include-output`; separate
+  `query_succeeded`/`still_running`/`execution_failed_evidence_complete`/
+  `incomplete`/`submission_unknown`; reuse recorded QC policy and SYSCC
+  semantics without fabricating legacy QC; preserve original NAS SHA-256 and
+  record/compare observed bytes; report artifact write failures truthfully.
+- Persist `submitting` before job POSTs for run, Compute-plan nodes, Batch run,
+  and deployed job execute; classify explicit `submission_rejected` separately
+  from `submission_unknown`; keep recovery actionable for default run records.
+- Make synthetic `qc.sas` independently recompute table denominators and
+  listing cells from raw snapshots and compare actual cells (tamper negatives
+  documented); harden no-mount existence markers against source echo,
+  duplicate/conflicting/missing markers, and incomplete logs; reject Batch NAS
+  output/log path conflicts offline; conservatively reject obvious HTML/JSON
+  Job Execution logs and document the pinned-SDK media-type limitation.
+- `job execute` records an immediate submission checkpoint and explicit
+  `accepted` field; `auth status` adds machine-readable `reason`/`nextStep`.
+
 ## v1.0.0-rc.1
 
 - First independent candidate for the SAS Viya CLI. Carries over Compute and

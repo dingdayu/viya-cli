@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dingdayu/viya-cli/main/report.schema.json",
-  "title": "viya-cli Visual Analytics dashboard spec",
-  "description": "Version 1 declarative dashboard spec. Template mode derives the report with changeData; from-scratch mode is limited to approved summary data and barChart, pieChart, and listTable objects.",
+  "title": "viya-cli Visual Analytics report spec",
+  "description": "Version 1 declarative Visual Analytics report spec. \"Dashboard\" describes a presentation, not a resource. Template mode derives the report with changeData; from-scratch mode is limited to approved summary data and barChart, pieChart, and listTable objects.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "name"],

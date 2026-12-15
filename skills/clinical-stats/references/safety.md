@@ -18,26 +18,53 @@
 - Do not guess endpoints, contexts, credentials, or macro variables.
 - Local cancellation or timeout does not prove the remote job stopped. Preserve
   the job/session/file-set IDs and last state, then re-query.
-- Do not automatically resubmit a job whose side effects are unknown.
-- Do not delete a Batch file set while a job may still use it or while expected
-  files have not been collected.
+- Do not automatically resubmit a job whose side effects are unknown; a lost
+  submission response is `submission_unknown`, not an invitation to retry.
+- Use `recover --run-record` for read-only recovery in the original
+  endpoint/project/backend; it may use a new local NAS mapping but must never
+  silently change tenant, project, backend, or IDs. By-ID commands are manual
+  entry points, not proof of original-environment binding.
+- Do not delete a Batch file set while a job may still use it, while formal
+  delivery lacks a verified job/file-set association, or while expected files
+  or the declared independent SAS log have not been collected.
+- CLI-managed plan outputs are isolated by run ID; never claim an old or fixed
+  same-name file as this run's deliverable without a verified provenance rule.
 
 ## QC and evidence
 
 - A `completed` job is not a QC pass. Check execution status, SYSCC, diagnostics,
-  log evidence status, and expected files.
+  log evidence status, and expected files. Batch STDOUT/STDERR are not the SAS
+  log; preserve the declared `logFile` from the file set separately.
 - Strict QC fails on SAS `ERROR`, on incomplete/partial/missing log evidence,
   and on warnings when the policy requires warnings.
 - A missing log is not an empty complete log. A partial page is not complete.
 - Hashes verify content; they are not a tamper-proof audit system or a
   regulatory release approval.
-- Keep execution errors and artifact errors separately traceable.
+- Keep execution errors, log-gate results, and artifact errors separately
+  traceable; a later error must not overwrite an earlier failure reason.
+- A local process killed after a job POST leaves `submitting` on disk; recover
+  must report `submission_unknown`, not `not_submitted`, and must not retry.
+- Recovery logs/listings must be persisted to a new artifact directory to be
+  reported preserved; write failure is an artifact failure. In-progress jobs
+  are `still_running`, never complete evidence.
+- Re-reading NAS artifacts preserves any recorded original SHA-256 and records
+  the observed SHA-256; a mismatch is not attributed to the original job, and a
+  missing original hash is only a first read. Fixed/reference paths do not prove
+  provenance.
+- Only a unique exact emitted existence marker in a complete SAS log can
+  release an in-pod handoff; source echoes, duplicate/conflicting markers,
+  missing markers, and partial logs must block dependents.
+- Distinguish recorded references, existence checks, byte-verified copies, and
+  actual TFL usability/statistical review. Empty or corrupt PDF/RTF and missing
+  logs do not pass formal delivery. SHA-256 proves only the bytes read.
+- Diagnostics `logLine` is a log line; `sourceFile`/`sourceLine` require a
+  verified mapping and must not be guessed.
 
 ## Organizational responsibility
 
 Final statistical methods, denominators, independent double programming, TLF QC,
 and submission approval belong to qualified people and approved processes. A
-Visual Analytics dashboard is an operational/QC product, not the formal TLF.
+Visual Analytics report is an operational/QC product, not the formal TLF.
 
 Report actual execution, evidence, and QC status. Never substitute "job
 completed" for submission approval.

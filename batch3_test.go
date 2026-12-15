@@ -38,7 +38,7 @@ func TestJobsExecuteUsesDeployedRequestPath(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("jobs", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("job", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"execute", "--request-id", "req-1", "--poll-interval", "10ms")
 	if err != nil {
 		t.Fatalf("jobs execute error = %v; stdout=%s", err, stdout)
@@ -77,7 +77,7 @@ func TestJobsExecuteDoesNotSubmitWhenRequestIsMissing(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("jobs", "--base-url", server.URL, "--access-token", "t",
+	stdout, _, err := executeCLI("job", "--base-url", server.URL, "--access-token", "t",
 		"execute", "--request-id", "missing")
 	if err == nil {
 		t.Fatalf("jobs execute error = nil, want missing request failure; stdout=%s", stdout)

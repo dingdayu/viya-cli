@@ -1,0 +1,45 @@
+{
+  "$schema": "../compute-plan.schema.json",
+  "kind": "compute-plan",
+  "version": 1,
+  "name": "synthetic-tfl-diamond",
+  "project": "project.yaml",
+  "maxParallel": 2,
+  "tasks": [
+    {
+      "id": "prepare",
+      "name": "Prepare synthetic analysis data",
+      "program": { "file": "sas/prepare.sas" },
+      "outputs": [
+        { "name": "analysis", "storage": "shared", "path": "work/analysis.csv", "role": "intermediate" }
+      ]
+    },
+    {
+      "id": "table",
+      "name": "Subject disposition table",
+      "needs": ["prepare"],
+      "program": { "file": "sas/table.sas" },
+      "inputs": [ { "name": "analysis", "from": "prepare.analysis" } ],
+      "outputs": [ { "name": "t-14-1-1", "storage": "tfl", "path": "out/t-14-1-1.pdf" } ]
+    },
+    {
+      "id": "listing",
+      "name": "Visit summary listing",
+      "needs": ["prepare"],
+      "program": { "file": "sas/listing.sas" },
+      "inputs": [ { "name": "analysis", "from": "prepare.analysis" } ],
+      "outputs": [ { "name": "t-14-1-2", "storage": "tfl", "path": "out/t-14-1-2.rtf" } ]
+    },
+    {
+      "id": "qc",
+      "name": "Independent denominator check",
+      "needs": ["table", "listing"],
+      "program": { "file": "sas/qc.sas" },
+      "inputs": [
+        { "name": "analysis", "from": "prepare.analysis" },
+        { "name": "table", "from": "table.t-14-1-1" },
+        { "name": "listing", "from": "listing.t-14-1-2" }
+      ]
+    }
+  ]
+}

@@ -18,6 +18,8 @@ type artifactManifest struct {
 	SchemaVersion     int                     `json:"schemaVersion"`
 	Kind              string                  `json:"kind,omitempty"`
 	RunID             string                  `json:"runId,omitempty"`
+	RunRecord         string                  `json:"runRecord,omitempty"`
+	SubmissionStatus  string                  `json:"submissionStatus,omitempty"`
 	CreatedAt         string                  `json:"createdAt"`
 	ProgramSHA256     string                  `json:"programSha256"`
 	LogSHA256         string                  `json:"logSha256,omitempty"`
@@ -98,6 +100,8 @@ func writeSASArtifacts(dir string, kind string, program string, result runResult
 		SchemaVersion:     cliResultSchemaVersion,
 		Kind:              kind,
 		RunID:             result.RunID,
+		RunRecord:         result.RunRecord,
+		SubmissionStatus:  result.SubmissionStatus,
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339),
 		ProgramSHA256:     sha256Hex(program),
 		LogSHA256:         evidenceHash(result.Evidence.Log, result.Log),
@@ -147,195 +151,6 @@ func evidenceHash(part evidencePart, text string) string {
 	default:
 		return ""
 	}
-}
-
-type workflowArtifactManifest struct {
-	SchemaVersion int                    `json:"schemaVersion"`
-	Kind          string                 `json:"kind"`
-	RunID         string                 `json:"runId,omitempty"`
-	CreatedAt     string                 `json:"createdAt"`
-	Name          string                 `json:"name,omitempty"`
-	PlanPath      string                 `json:"planPath,omitempty"`
-	PlanSHA256    string                 `json:"planSha256"`
-	ContextID     string                 `json:"contextId,omitempty"`
-	ContextName   string                 `json:"contextName,omitempty"`
-	ContextSource string                 `json:"contextSource,omitempty"`
-	SessionID     string                 `json:"sessionId,omitempty"`
-	Status        string                 `json:"status,omitempty"`
-	QC            qcSummary              `json:"qc"`
-	Deliverables  deliverableBundle      `json:"deliverables"`
-	Sessions      []workflowSessionInfo  `json:"sessions,omitempty"`
-	Steps         []workflowArtifactStep `json:"steps,omitempty"`
-	Warnings      []string               `json:"warnings,omitempty"`
-	Error         string                 `json:"error,omitempty"`
-	ErrorCode     string                 `json:"errorCode,omitempty"`
-	Phase         string                 `json:"phase,omitempty"`
-	ArtifactError string                 `json:"artifactError,omitempty"`
-}
-
-type workflowArtifactStep struct {
-	Kind              string                 `json:"kind,omitempty"`
-	Name              string                 `json:"name,omitempty"`
-	File              string                 `json:"file,omitempty"`
-	Path              string                 `json:"path,omitempty"`
-	SessionID         string                 `json:"sessionId,omitempty"`
-	JobID             string                 `json:"jobId,omitempty"`
-	State             string                 `json:"state,omitempty"`
-	Status            string                 `json:"status,omitempty"`
-	JobConditionCode  int                    `json:"jobConditionCode"`
-	JobConditionKnown bool                   `json:"jobConditionKnown"`
-	QC                qcSummary              `json:"qc"`
-	Evidence          evidenceBundle         `json:"evidence"`
-	Diagnostics       int                    `json:"diagnostics"`
-	ProgramSHA256     string                 `json:"programSha256,omitempty"`
-	LogSHA256         string                 `json:"logSha256,omitempty"`
-	ListingSHA256     string                 `json:"listingSha256,omitempty"`
-	Error             string                 `json:"error,omitempty"`
-	Children          []workflowArtifactStep `json:"children,omitempty"`
-}
-
-// writeWorkflowArtifacts writes a workflow bundle:
-//
-//	manifest.json      workflow-level hashes, sessions, and step index
-//	result.json        the same result the command prints as JSON
-//	plan.<ext>         copy of the input workflow plan
-//	steps/NN-name/     program.sas, log.txt, listing.txt per executed step
-func writeWorkflowArtifacts(dir string, planPath string, planContent []byte, result workflowRunResult) (string, error) {
-	if dir == "" {
-		return "", nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create artifact directory: %w", err)
-	}
-
-	planName := "plan"
-	if ext := strings.ToLower(filepath.Ext(planPath)); ext != "" {
-		planName += ext
-	} else {
-		planName += ".txt"
-	}
-	if err := os.WriteFile(filepath.Join(dir, planName), planContent, 0o600); err != nil {
-		return "", fmt.Errorf("write %s: %w", planName, err)
-	}
-
-	resultJSON, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("encode result.json: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "result.json"), resultJSON, 0o600); err != nil {
-		return "", fmt.Errorf("write result.json: %w", err)
-	}
-
-	index := 0
-	steps, err := writeWorkflowStepArtifacts(dir, result.Steps, &index)
-	if err != nil {
-		return "", err
-	}
-
-	manifest := workflowArtifactManifest{
-		SchemaVersion: cliResultSchemaVersion,
-		Kind:          "workflow",
-		RunID:         result.RunID,
-		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
-		Name:          result.Name,
-		PlanPath:      planPath,
-		PlanSHA256:    sha256HexBytes(planContent),
-		ContextID:     result.ContextID,
-		ContextName:   result.ContextName,
-		ContextSource: result.ContextSource,
-		SessionID:     result.SessionID,
-		Status:        result.Status,
-		QC:            result.QC,
-		Deliverables:  result.Deliverables,
-		Sessions:      result.Sessions,
-		Steps:         steps,
-		Warnings:      result.Warnings,
-		Error:         result.Error,
-		ErrorCode:     result.ErrorCode,
-		Phase:         result.Phase,
-		ArtifactError: result.ArtifactError,
-	}
-	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("encode manifest.json: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifestJSON, 0o600); err != nil {
-		return "", fmt.Errorf("write manifest.json: %w", err)
-	}
-
-	return filepath.Clean(dir), nil
-}
-
-func writeWorkflowStepArtifacts(dir string, nodes []workflowNodeResult, index *int) ([]workflowArtifactStep, error) {
-	steps := make([]workflowArtifactStep, 0, len(nodes))
-	for _, node := range nodes {
-		if node.Kind == "parallel" {
-			children, err := writeWorkflowStepArtifacts(dir, node.Children, index)
-			if err != nil {
-				return nil, err
-			}
-			steps = append(steps, workflowArtifactStep{
-				Kind:     "parallel",
-				Name:     node.Name,
-				Error:    node.Error,
-				Children: children,
-			})
-			continue
-		}
-		(*index)++
-		step := workflowArtifactStep{
-			Kind:              node.Kind,
-			Name:              node.Name,
-			File:              node.File,
-			Path:              node.Path,
-			SessionID:         node.SessionID,
-			JobID:             node.JobID,
-			State:             node.State,
-			Status:            node.Status,
-			JobConditionCode:  node.JobConditionCode,
-			JobConditionKnown: node.JobConditionKnown,
-			QC:                node.QC,
-			Evidence:          node.Evidence,
-			Diagnostics:       len(node.Diagnostics),
-			ProgramSHA256:     sha256Hex(node.Program),
-			LogSHA256:         evidenceHash(node.Evidence.Log, node.LogText),
-			ListingSHA256:     evidenceHash(node.Evidence.Listing, node.ListingText),
-			Error:             node.Error,
-		}
-		stepDir := filepath.Join(dir, "steps", fmt.Sprintf("%02d-%s", *index, sanitizeArtifactName(node.Name)))
-		if err := os.MkdirAll(stepDir, 0o700); err != nil {
-			return nil, fmt.Errorf("create step artifact directory: %w", err)
-		}
-		if err := writeStepArtifactFiles(stepDir, node); err != nil {
-			return nil, err
-		}
-		steps = append(steps, step)
-	}
-	return steps, nil
-}
-
-func writeStepArtifactFiles(dir string, node workflowNodeResult) error {
-	if err := os.WriteFile(filepath.Join(dir, "program.sas"), []byte(node.Program), 0o600); err != nil {
-		return fmt.Errorf("write step program.sas: %w", err)
-	}
-	if node.Evidence.Log.Status != evidenceMissing && node.Evidence.Log.Status != evidenceNotRequested && node.Evidence.Log.Status != evidenceEmpty && node.Evidence.Log.Status != "" {
-		if err := os.WriteFile(filepath.Join(dir, "log.txt"), []byte(node.LogText), 0o600); err != nil {
-			return fmt.Errorf("write step log.txt: %w", err)
-		}
-	}
-	if node.Evidence.Listing.Status != evidenceMissing && node.Evidence.Listing.Status != evidenceNotRequested && node.Evidence.Listing.Status != evidenceEmpty && node.Evidence.Listing.Status != "" {
-		if err := os.WriteFile(filepath.Join(dir, "listing.txt"), []byte(node.ListingText), 0o600); err != nil {
-			return fmt.Errorf("write step listing.txt: %w", err)
-		}
-	}
-	resultJSON, err := json.MarshalIndent(node, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode step result.json: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "result.json"), resultJSON, 0o600); err != nil {
-		return fmt.Errorf("write step result.json: %w", err)
-	}
-	return nil
 }
 
 // writeSessionEvidenceArtifacts persists recovered Compute evidence without
@@ -425,6 +240,8 @@ func writeJobExecutionArtifacts(dir string, request viya.JobExecutionRequest, re
 		"runId":               result.RunID,
 		"createdAt":           time.Now().UTC().Format(time.RFC3339),
 		"requestId":           result.RequestID,
+		"runRecord":           result.RunRecord,
+		"submissionStatus":    result.SubmissionStatus,
 		"requestName":         result.RequestName,
 		"requestVersion":      result.RequestVersion,
 		"requestModifiedTime": result.RequestModifiedTime,
@@ -468,26 +285,34 @@ func writeBatchArtifacts(dir string, program string, result batchRunResult) (str
 		return "", fmt.Errorf("write result.json: %w", err)
 	}
 	manifest := map[string]any{
-		"schemaVersion": cliResultSchemaVersion,
-		"kind":          "batch",
-		"runId":         result.RunID,
-		"createdAt":     time.Now().UTC().Format(time.RFC3339),
-		"programSha256": sha256Hex(program),
-		"contextId":     result.ContextID,
-		"contextName":   result.ContextName,
-		"jobId":         result.JobID,
-		"fileSetId":     result.FileSetID,
-		"state":         result.State,
-		"status":        result.Status,
-		"returnCode":    result.ReturnCode,
-		"qc":            result.QC,
-		"deliverables":  result.Deliverables,
-		"fileSetKept":   result.FileSetKept,
-		"cleanup":       result.Cleanup,
-		"error":         result.Error,
-		"errorCode":     result.ErrorCode,
-		"phase":         result.Phase,
-		"artifactError": result.ArtifactError,
+		"schemaVersion":      cliResultSchemaVersion,
+		"kind":               "batch",
+		"runId":              result.RunID,
+		"runRecord":          result.RunRecord,
+		"submissionStatus":   result.SubmissionStatus,
+		"formalDelivery":     result.FormalDelivery,
+		"deliveryKind":       result.DeliveryKind,
+		"sourceVerification": result.SourceVerification,
+		"createdAt":          time.Now().UTC().Format(time.RFC3339),
+		"programSha256":      sha256Hex(program),
+		"contextId":          result.ContextID,
+		"contextName":        result.ContextName,
+		"jobId":              result.JobID,
+		"fileSetId":          result.FileSetID,
+		"state":              result.State,
+		"status":             result.Status,
+		"returnCode":         result.ReturnCode,
+		"qc":                 result.QC,
+		"deliverables":       result.Deliverables,
+		"logFile":            result.LogFile,
+		"log":                result.Log,
+		"evidence":           result.Evidence,
+		"fileSetKept":        result.FileSetKept,
+		"cleanup":            result.Cleanup,
+		"error":              result.Error,
+		"errorCode":          result.ErrorCode,
+		"phase":              result.Phase,
+		"artifactError":      result.ArtifactError,
 	}
 	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {

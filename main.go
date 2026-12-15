@@ -24,7 +24,13 @@ func (p staticTokenProvider) Token(context.Context) (string, error) {
 type runResult struct {
 	SchemaVersion     int             `json:"schemaVersion"`
 	OK                bool            `json:"ok"`
+	Accepted          bool            `json:"accepted,omitempty"`
 	RunID             string          `json:"runId,omitempty"`
+	RunRecord         string          `json:"runRecord,omitempty"`
+	SubmissionStatus  string          `json:"submissionStatus,omitempty"`
+	SessionKept       bool            `json:"sessionKept,omitempty"`
+	SessionDeleted    bool            `json:"sessionDeleted,omitempty"`
+	SessionCleanup    string          `json:"sessionCleanup,omitempty"`
 	ContextID         string          `json:"contextId,omitempty"`
 	ContextName       string          `json:"contextName,omitempty"`
 	ContextSource     string          `json:"contextSource,omitempty"`

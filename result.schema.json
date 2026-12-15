@@ -1,0 +1,1173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dingdayu/viya-cli/main/result.schema.json",
+  "title": "viya-cli versioned result contracts",
+  "description": "Schema 1 for machine-readable results of the main clinical delivery paths. New fields may be added; removing or changing the meaning of a field increments schemaVersion.",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/run"
+    },
+    {
+      "$ref": "#/$defs/computePlanRun"
+    },
+    {
+      "$ref": "#/$defs/computePlanCheck"
+    },
+    {
+      "$ref": "#/$defs/batchRun"
+    },
+    {
+      "$ref": "#/$defs/batchCollect"
+    },
+    {
+      "$ref": "#/$defs/jobExecute"
+    },
+    {
+      "$ref": "#/$defs/recover"
+    },
+    {
+      "$ref": "#/$defs/projectCheck"
+    }
+  ],
+  "$defs": {
+    "qc": {
+      "type": "object",
+      "required": [
+        "policy",
+        "status"
+      ],
+      "properties": {
+        "policy": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "incomplete",
+            "not_run"
+          ]
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "warnings": {
+          "type": "integer"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "evidencePart": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "empty",
+            "missing",
+            "not_requested"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "log",
+        "listing"
+      ],
+      "properties": {
+        "log": {
+          "$ref": "#/$defs/evidencePart"
+        },
+        "listing": {
+          "$ref": "#/$defs/evidencePart"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": [
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "note"
+          ]
+        },
+        "line": {
+          "type": "integer"
+        },
+        "logLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sourceFile": {
+          "type": "string"
+        },
+        "sourceLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "deliverableFile": {
+      "type": "object",
+      "required": [
+        "name",
+        "status",
+        "required"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "collected",
+            "missing",
+            "unreadable",
+            "invalid",
+            "changed",
+            "observed",
+            "incomplete",
+            "unsupported",
+            "not_requested",
+            "reference"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "serverPath": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "sourceJob": {
+          "type": "string"
+        },
+        "verification": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "originalSha256": {
+          "type": "string"
+        },
+        "observedSha256": {
+          "type": "string"
+        },
+        "hashCheck": {
+          "type": "string"
+        }
+      }
+    },
+    "deliverables": {
+      "type": "object",
+      "required": [
+        "status",
+        "expected",
+        "collected"
+      ],
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "integer"
+        },
+        "collected": {
+          "type": "integer"
+        },
+        "missing": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/deliverableFile"
+          }
+        }
+      }
+    },
+    "planOutput": {
+      "type": "object",
+      "required": [
+        "name",
+        "storage",
+        "path",
+        "verify",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "storage": {
+          "type": "string"
+        },
+        "storageRoot": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "declaredPath": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "verify": {
+          "type": "string",
+          "enum": [
+            "bytes",
+            "reference"
+          ]
+        },
+        "allocation": {
+          "type": "string",
+          "enum": [
+            "run",
+            "fixed"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "verification": {
+          "type": "string"
+        },
+        "serverPath": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "localMapped": {
+          "type": "boolean"
+        },
+        "handoffReady": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "originalSha256": {
+          "type": "string"
+        },
+        "observedSha256": {
+          "type": "string"
+        },
+        "hashCheck": {
+          "type": "string"
+        }
+      }
+    },
+    "planTask": {
+      "type": "object",
+      "required": [
+        "id",
+        "sessionMode",
+        "accepted",
+        "status",
+        "jobConditionCode",
+        "jobConditionKnown",
+        "qc",
+        "evidence",
+        "programSource"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "sessionMode": {
+          "type": "string",
+          "enum": [
+            "isolated",
+            "shared"
+          ]
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "executionStatus": {
+          "type": "string"
+        },
+        "logGateStatus": {
+          "type": "string"
+        },
+        "artifactStatus": {
+          "type": "string"
+        },
+        "jobConditionCode": {
+          "type": "integer"
+        },
+        "jobConditionKnown": {
+          "type": "boolean"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        },
+        "programSource": {
+          "type": "string"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/planOutput"
+          }
+        },
+        "blockedBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "status",
+        "qc",
+        "evidence"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "computePlanCheck": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "kind",
+        "version",
+        "file",
+        "graph",
+        "sessions",
+        "tasks",
+        "capabilities"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "compute-plan"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "graph": {
+          "type": "object",
+          "required": [
+            "order",
+            "levels",
+            "edges"
+          ]
+        },
+        "sessions": {
+          "type": "array"
+        },
+        "tasks": {
+          "type": "array"
+        },
+        "capabilities": {
+          "type": "object"
+        },
+        "issues": {
+          "type": "array"
+        }
+      }
+    },
+    "computePlanRun": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "kind",
+        "qc",
+        "tasks",
+        "deliverables"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "compute-plan"
+        },
+        "status": {
+          "type": "string"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/planTask"
+          }
+        },
+        "deliverables": {
+          "$ref": "#/$defs/deliverables"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "batchRun": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "returnCode",
+        "returnCodeKnown",
+        "deliverables",
+        "evidence",
+        "qc"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "deliveryKind": {
+          "type": "string"
+        },
+        "formalDelivery": {
+          "type": "boolean"
+        },
+        "sourceVerification": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "fileSetId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "returnCode": {
+          "type": "integer"
+        },
+        "returnCodeKnown": {
+          "type": "boolean"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "deliverables": {
+          "$ref": "#/$defs/deliverables"
+        },
+        "logFile": {
+          "type": "string"
+        },
+        "log": {
+          "$ref": "#/$defs/deliverableFile"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "batchCollect": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "fileSetId",
+        "deliverables",
+        "evidence"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "deliveryKind": {
+          "type": "string"
+        },
+        "formalDelivery": {
+          "type": "boolean"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "fileSetId": {
+          "type": "string"
+        },
+        "sourceVerification": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "deliverables": {
+          "$ref": "#/$defs/deliverables"
+        },
+        "logFile": {
+          "type": "string"
+        },
+        "log": {
+          "$ref": "#/$defs/deliverableFile"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "jobExecute": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "requestId",
+        "qc",
+        "evidence"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "recover": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "readOnly",
+        "recovered",
+        "kind",
+        "runRecord",
+        "environmentVerified",
+        "projectVerified",
+        "deliverables",
+        "evidence"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "readOnly": {
+          "const": true
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "environmentVerified": {
+          "type": "boolean"
+        },
+        "projectVerified": {
+          "type": "boolean"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "fileSetId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "sourceVerification": {
+          "type": "string"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recoverTask"
+          }
+        },
+        "deliverables": {
+          "$ref": "#/$defs/deliverables"
+        },
+        "logFile": {
+          "type": "string"
+        },
+        "logDeliverable": {
+          "$ref": "#/$defs/deliverableFile"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        },
+        "artifactDir": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "recoveryStatus": {
+          "type": "string",
+          "enum": [
+            "query_succeeded",
+            "still_running",
+            "execution_failed_evidence_complete",
+            "incomplete",
+            "submission_unknown"
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "jobConditionKnown": {
+          "type": "boolean"
+        },
+        "jobConditionCode": {
+          "type": "integer"
+        },
+        "logPath": {
+          "type": "string"
+        },
+        "listingPath": {
+          "type": "string"
+        },
+        "logSha256": {
+          "type": "string"
+        },
+        "listingSha256": {
+          "type": "string"
+        },
+        "log": {
+          "type": "string"
+        },
+        "listing": {
+          "type": "string"
+        },
+        "syscc": {
+          "type": "integer"
+        }
+      }
+    },
+    "projectCheck": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "kind",
+        "version",
+        "file",
+        "storage",
+        "capabilities"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "clinical-project"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "storage": {
+          "type": "array"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "raw": {
+          "type": "array"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "recoverTask": {
+      "type": "object",
+      "required": [
+        "id",
+        "qc",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "recoveryStatus": {
+          "type": "string",
+          "enum": [
+            "query_succeeded",
+            "still_running",
+            "execution_failed_evidence_complete",
+            "incomplete",
+            "submission_unknown",
+            "not_run"
+          ]
+        },
+        "executionStatus": {
+          "type": "string"
+        },
+        "logGateStatus": {
+          "type": "string"
+        },
+        "artifactStatus": {
+          "type": "string"
+        },
+        "jobConditionKnown": {
+          "type": "boolean"
+        },
+        "jobConditionCode": {
+          "type": "integer"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "logPath": {
+          "type": "string"
+        },
+        "listingPath": {
+          "type": "string"
+        },
+        "logSha256": {
+          "type": "string"
+        },
+        "listingSha256": {
+          "type": "string"
+        },
+        "artifactDir": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "log": {
+          "type": "string"
+        },
+        "listing": {
+          "type": "string"
+        },
+        "syscc": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

@@ -25,13 +25,16 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
 			_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
-			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","returnCode":0}`))
+			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","state":"completed","returnCode":0}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs/job-1/output":
 			_, _ = w.Write([]byte(`{"output":["done"],"errors":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/output/tlf.rtf":
 			downloaded = true
 			w.Header().Set("Content-Type", "application/octet-stream")
 			_, _ = w.Write([]byte("{\\rtf1\\ansi synthetic TLF}"))
+		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/program.log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("NOTE: synthetic SAS log\n"))
 		case r.Method == http.MethodDelete && r.URL.Path == "/batch/fileSets/fs-1":
 			deleted = true
 			w.WriteHeader(http.StatusNoContent)
@@ -44,7 +47,7 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 	artifactDir := filepath.Join(t.TempDir(), "run-1")
 	stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"run", "--file", writeTempSAS(t), "--context-id", "ctx-1", "--poll-interval", "10ms",
-		"--artifact-dir", artifactDir, "--expect-file", "output/tlf.rtf")
+		"--artifact-dir", artifactDir, "--expect-file", "output/tlf.rtf", "--log-file", "program.log")
 	if err != nil {
 		t.Fatalf("batch run error = %v; stdout=%s", err, stdout)
 	}
@@ -72,6 +75,12 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(artifactDir, "manifest.json")); err != nil {
 		t.Fatalf("batch manifest missing: %v", err)
 	}
+	if result.Log == nil || result.Evidence.Log.Status != evidenceComplete {
+		t.Fatalf("log evidence = %#v log = %#v, want preserved SAS log", result.Evidence.Log, result.Log)
+	}
+	if _, err := os.Stat(filepath.Join(artifactDir, "log.txt")); err != nil {
+		t.Fatalf("preserved SAS log missing: %v", err)
+	}
 }
 
 func TestBatchMissingExpectedFileKeepsFileSetAndSeparatesExecution(t *testing.T) {
@@ -88,7 +97,7 @@ func TestBatchMissingExpectedFileKeepsFileSetAndSeparatesExecution(t *testing.T)
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
 			_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
-			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","returnCode":0}`))
+			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","state":"completed","returnCode":0}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs/job-1/output":
 			_, _ = w.Write([]byte(`{"output":["done"],"errors":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/missing.pdf":
@@ -128,34 +137,6 @@ func TestBatchMissingExpectedFileKeepsFileSetAndSeparatesExecution(t *testing.T)
 	}
 }
 
-func TestWorkflowCheckFindsMissingFileAndOutputEscape(t *testing.T) {
-	dir := t.TempDir()
-	workflowPath := filepath.Join(dir, "workflow.yaml")
-	if err := os.WriteFile(workflowPath, []byte(`version: 1
-steps:
-  - name: missing
-    file: absent.sas
-    log: ../escape.log
-`), 0o600); err != nil {
-		t.Fatalf("write workflow: %v", err)
-	}
-	stdout, _, err := executeCLI("workflow", "check", "--file", workflowPath, "-o", "json")
-	if err == nil {
-		t.Fatalf("workflow check error = nil, want issues; stdout=%s", stdout)
-	}
-	var result workflowCheckResult
-	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
-		t.Fatalf("decode stdout: %v", err)
-	}
-	if result.OK || len(result.Issues) < 2 {
-		t.Fatalf("result = %#v, want missing file and escaping output", result)
-	}
-	joined := stdout
-	if !strings.Contains(joined, "absent.sas") || !strings.Contains(joined, "escapes the allowed directory") {
-		t.Fatalf("stdout = %s, want both issues", stdout)
-	}
-}
-
 func TestCodeAndFileAreMutuallyExclusive(t *testing.T) {
 	dir := t.TempDir()
 	program := filepath.Join(dir, "p.sas")
@@ -164,7 +145,7 @@ func TestCodeAndFileAreMutuallyExclusive(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"run", "--base-url", "https://example.invalid", "--access-token", "t", "--code", "x", "--file", program},
-		{"jobs", "--base-url", "https://example.invalid", "--access-token", "t", "submit", "--code", "x", "--file", program},
+		{"job", "--base-url", "https://example.invalid", "--access-token", "t", "submit", "--code", "x", "--file", program},
 		{"batch", "--base-url", "https://example.invalid", "--access-token", "t", "run", "--code", "x", "--file", program},
 	} {
 		stdout, _, err := executeCLI(args...)

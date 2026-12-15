@@ -1,6 +1,6 @@
-# Dashboard plan and template workflow
+# Visual Analytics report plan and template flow
 
-`reports` creates Visual Analytics reports. It does not generate ODS TLF files;
+`va` creates Visual Analytics reports. It does not generate ODS TLF files;
 those come from SAS programs and are collected as execution artifacts.
 
 ## Spec (version 1)
@@ -34,8 +34,8 @@ may reference a page label and data roles.
 ## Plan first
 
 ```bash
-viya-cli reports plan --file dashboard.yaml -o json
-viya-cli reports plan --file dashboard.yaml --check -o json
+viya-cli va plan --file report.yaml -o json
+viya-cli va plan --file report.yaml --check -o json
 ```
 
 `plan` parses, validates, and prints the resolved mode, target folder, data
@@ -47,7 +47,7 @@ table.
 ## Create
 
 ```bash
-viya-cli reports create --file dashboard.yaml -o json
+viya-cli va create --file report.yaml -o json
 ```
 
 Template mode:
@@ -70,15 +70,15 @@ guidance. No step modifies the template.
 ## Preview
 
 ```bash
-viya-cli reports preview --id <id> --format png --out ./preview/dashboard.png
-viya-cli reports preview --id <id> --format png --object "AE Table" --out ./preview/table.png
+viya-cli va preview --id <id> --format png --out ./preview/report.png
+viya-cli va preview --id <id> --format png --object "AE Table" --out ./preview/table.png
 ```
 
 Requested object scope is passed to the export. A failed render fails the
 command; it does not fall back to the whole report. Filters are rejected because
 the API path used here cannot apply them. A same-origin asynchronous export is
 reported as `pending` with a job location and no file; do not describe the
-dashboard as accepted until a bounded download of the expected media type
+report as accepted until a bounded download of the expected media type
 succeeds.
 
 ## Human confirmation
@@ -92,5 +92,5 @@ Before `create`, show the user:
 - that the template is derived with changeData, not edited.
 
 After `create`, return the new report ID, actual binding, verification status,
-and the preview file path. Confirm the dashboard is an operational/QC product,
+and the preview file path. Confirm the report is an operational/QC product,
 separate from formal TLF delivery.

@@ -11,7 +11,10 @@
 
 ## Official CLI cache
 
-- Human path: run the official `sas-viya auth login` in your own terminal.
+- Human path: use `sas-viya --profile clinical auth loginCode` in your own
+  terminal where browser authorization is supported, or use the deployment's
+  approved login method. Enter the code in the official CLI prompt, never in
+  Agent chat. Verify the same profile afterwards with `auth status --check`.
 - CI path: inject credentials from a managed secret store. Do not copy a
   developer cache into CI.
 - The CLI does not write, refresh, repair, or log out the official cache.
@@ -61,7 +64,7 @@ Discover contexts without creating a session:
 viya-cli compute contexts -o json
 ```
 
-Resolution priority is flags, then workflow project config, user config,
+Resolution priority is flags, then plan/project run defaults,
 environment, and profile. An explicit `--context-name` is never overridden by a
 lower-priority ID. If a name matches several contexts, the command fails and
 lists the candidates. If no selector is supplied and several contexts exist, it

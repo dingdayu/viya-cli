@@ -36,7 +36,7 @@ only the draft job has Release write permission. Ordinary CI has neither.
 Find the draft under [GitHub Releases](https://github.com/dingdayu/viya-cli/releases).
 The draft job re-downloads its three assets, compares every byte against the
 signing job's artifact, and runs signature, checksum, version, commit,
-platform, workflow example and embedded Skill checks. The signing job tests
+platform, compute-plan example and embedded Skill checks. The signing job tests
 that altered bytes, a different bundle, and wrong repository/workflow/tag
 identities are rejected. Use the matching checkout and Cosign v3.0.5 for a
 maintainer's independent check:
@@ -57,7 +57,7 @@ expected prerelease flag in the draft. With explicit publication approval,
 publish the existing draft using `gh release edit "$tag" --repo
 dingdayu/viya-cli --draft=false`. Then download the three files again into an
 empty directory from the public release and repeat verification. The
-[installation instructions](../README.md#install) show how downstream users
+[installation instructions](install.md) show how downstream users
 download, verify, extract, and install the embedded Skill.
 
 ## Recover the same tag

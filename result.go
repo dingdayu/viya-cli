@@ -12,13 +12,15 @@ const cliResultSchemaVersion = 1
 // Execution and QC states are intentionally separate. A finished SAS job is not
 // automatically a QC pass, and a QC pass does not approve a statistical result.
 const (
-	statusAccepted  = "accepted"
-	statusSucceeded = "succeeded"
-	statusWarning   = "warning"
-	statusFailed    = "failed"
-	statusCanceled  = "canceled"
-	statusTimedOut  = "timedOut"
-	statusUnknown   = "unknown"
+	statusAccepted   = "accepted"
+	statusSucceeded  = "succeeded"
+	statusWarning    = "warning"
+	statusFailed     = "failed"
+	statusCanceled   = "canceled"
+	statusTimedOut   = "timedOut"
+	statusUnknown    = "unknown"
+	statusBlocked    = "blocked"
+	statusNotStarted = "not_started"
 
 	qcPassed     = "passed"
 	qcFailed     = "failed"
@@ -158,7 +160,11 @@ func mergeDiagnostics(primary, secondary []sasDiagnostic, includeNotes bool) []s
 			if item.Severity == "note" && !includeNotes {
 				continue
 			}
-			key := fmt.Sprintf("%s\x00%d\x00%s", item.Severity, item.Line, item.Message)
+			lineNumber := item.LogLine
+			if lineNumber == 0 {
+				lineNumber = item.Line
+			}
+			key := fmt.Sprintf("%s\x00%d\x00%s", item.Severity, lineNumber, item.Message)
 			if _, ok := seen[key]; ok {
 				continue
 			}
@@ -171,9 +177,22 @@ func mergeDiagnostics(primary, secondary []sasDiagnostic, includeNotes bool) []s
 	return combined
 }
 
+// sysccSeverity maps a SAS system condition code to a severity. SYSCC uses bit
+// flags: 4 is a warning and 8 is an error; a code with both bits (12) is an
+// error. SYSCC=4 must not fail an otherwise clean run.
+func sysccSeverity(syscc int) string {
+	if syscc&8 != 0 || syscc >= 16 {
+		return "error"
+	}
+	if syscc&4 != 0 || syscc > 0 {
+		return "warning"
+	}
+	return ""
+}
+
 // computeGateResult is the shared execution/QC decision for Compute jobs. Both
-// run and workflow use it so remote warnings, SYSCC, log warnings, and evidence
-// quality have one meaning.
+// run and compute plan tasks use it so remote warnings, SYSCC, log warnings,
+// and evidence quality have one meaning.
 type computeGateResult struct {
 	Status         string
 	QC             qcSummary
@@ -187,14 +206,15 @@ type computeGateResult struct {
 func evaluateComputeGate(state string, diagnostics []sasDiagnostic, logEvidence evidencePart, sysccKnown bool, syscc int, policy string) computeGateResult {
 	gate := computeGateResult{Status: classifyComputeStatus(state, diagnostics, logEvidence)}
 	if sysccKnown {
+		severity := sysccSeverity(syscc)
 		switch {
-		case syscc >= 2 && (gate.Status == statusSucceeded || gate.Status == statusWarning):
+		case severity == "error" && (gate.Status == statusSucceeded || gate.Status == statusWarning):
 			gate.Status = statusFailed
-		case syscc == 1 && gate.Status == statusSucceeded:
+		case severity == "warning" && gate.Status == statusSucceeded:
 			gate.Status = statusWarning
 		}
-		if syscc == 1 {
-			gate.RemoteWarnings = append(gate.RemoteWarnings, "SYSCC is 1 (warning)")
+		if severity == "warning" {
+			gate.RemoteWarnings = append(gate.RemoteWarnings, fmt.Sprintf("SYSCC is %d (warning)", syscc))
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(state), "warning") {
@@ -221,8 +241,9 @@ func evaluateComputeGate(state string, diagnostics []sasDiagnostic, logEvidence 
 	return gate
 }
 
-// evaluateQC applies one policy consistently across run, workflow, jobs, and
-// batch. Missing or partial log evidence is incomplete; strict QC fails it.
+// evaluateQC applies one policy consistently across run, compute plan tasks,
+// job, and batch. Missing or partial log evidence is incomplete; strict QC
+// fails it.
 func evaluateQC(policy string, diagnostics []sasDiagnostic, logEvidence evidencePart, extraMessages ...string) qcSummary {
 	summary := qcSummary{Policy: policy, Status: qcNotRun}
 	errors, warnings := diagnosticCounts(diagnostics)

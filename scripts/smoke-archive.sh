@@ -23,8 +23,12 @@ test -x ./viya-cli
   '.version == $version and .commit == $commit and .platform == "linux/amd64" and
    (.buildDate | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*Z$"))'
 
-./viya-cli workflow validate --file "$root/examples/workflow.yaml"
-./viya-cli workflow check --file "$root/examples/workflow.json"
+jq -e '.["$defs"].run and .["$defs"].computePlanRun and .["$defs"].batchRun and .["$defs"].batchCollect and .["$defs"].jobExecute and .["$defs"].recover and .["$defs"].projectCheck' "$root/result.schema.json" >/dev/null
+./viya-cli compute plan check --file "$root/examples/plan-reference.yaml" -o json | jq -e '.ok and (.schemaVersion == 1)'
+./viya-cli project check --file "$root/examples/project.yaml" -o json | jq -e '.ok and (.raw[0].discovery.status == "uncheckable")'
+./viya-cli recover --help | grep -F "collect existing Compute"
+./viya-cli batch collect --help | grep -F "download-only"
+./viya-cli va --help | grep -F "SAS Visual Analytics reports"
 ./viya-cli skills list
 ./viya-cli skills install --project
 ./viya-cli skills install --project | grep -F 'no files changed'

@@ -1,0 +1,86 @@
+# Same diamond with remote-reference outputs. Use this form when the client has
+# no SMB/NFS mount: SAS writes the files inside the pod, and the CLI records the
+# server references without claiming byte verification. Formal delivery requires
+# the verify: bytes form and a mapped storage in plan.yaml. Downstream tasks
+# still require the declared handoff to be confirmed (an in-pod existence check
+# is used when no local mount exists).
+kind: compute-plan
+version: 1
+name: synthetic-tfl-diamond-reference
+project: project.yaml
+maxParallel: 2
+tasks:
+  - id: prepare
+    name: Prepare synthetic analysis data from project raw snapshots
+    program:
+      file: sas/prepare.sas
+    inputs:
+      - name: raw_demographics
+        storage: shared
+        path: raw/demographics_2026-01-01.xlsx
+      - name: raw_visits
+        storage: shared
+        path: raw/visits_2026-01-01.csv
+    outputs:
+      - name: analysis
+        storage: shared
+        path: work/analysis.csv
+        role: intermediate
+        verify: reference
+
+  - id: table
+    name: Subject disposition table
+    needs: [prepare]
+    program:
+      file: sas/table.sas
+    inputs:
+      - name: analysis
+        from: prepare.analysis
+    outputs:
+      - name: t-14-1-1
+        storage: tfl
+        path: out/t-14-1-1.pdf
+        verify: reference
+      - name: t-14-1-1-cells
+        storage: tfl
+        path: out/t-14-1-1.cells.csv
+        verify: reference
+
+  - id: listing
+    name: Visit summary listing
+    needs: [prepare]
+    program:
+      file: sas/listing.sas
+    inputs:
+      - name: analysis
+        from: prepare.analysis
+    outputs:
+      - name: t-14-1-2
+        storage: tfl
+        path: out/t-14-1-2.rtf
+        verify: reference
+      - name: t-14-1-2-cells
+        storage: tfl
+        path: out/t-14-1-2.cells.csv
+        verify: reference
+
+  - id: qc
+    name: Independent denominator and cell check
+    needs: [table, listing]
+    program:
+      file: sas/qc.sas
+    inputs:
+      - name: raw_visits
+        storage: shared
+        path: raw/visits_2026-01-01.csv
+      - name: raw_demographics
+        storage: shared
+        path: raw/demographics_2026-01-01.xlsx
+      - name: table
+        from: table.t-14-1-1
+      - name: table_cells
+        from: table.t-14-1-1-cells
+      - name: listing
+        from: listing.t-14-1-2
+      - name: listing_cells
+        from: listing.t-14-1-2-cells

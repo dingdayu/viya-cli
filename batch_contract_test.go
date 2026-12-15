@@ -14,6 +14,7 @@ func TestBatchCollectRecoversFilesWithoutResubmittingJob(t *testing.T) {
 	submitted := false
 	deleted := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
 			submitted = true
@@ -21,6 +22,10 @@ func TestBatchCollectRecoversFilesWithoutResubmittingJob(t *testing.T) {
 		case r.Method == http.MethodDelete:
 			deleted = true
 			t.Fatalf("batch collect deleted a file set")
+		case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
+			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","logFile":"program.log","state":"completed","returnCode":0}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/program.log":
+			_, _ = w.Write([]byte("NOTE: recovered synthetic SAS log\n"))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/ae.rtf":
 			_, _ = w.Write([]byte("{\\rtf1 recovered}"))
 		default:
@@ -49,10 +54,72 @@ func TestBatchCollectRecoversFilesWithoutResubmittingJob(t *testing.T) {
 	if !result.OK || result.Deliverables.Status != deliverableCollected || len(result.Deliverables.Files) != 1 || result.Deliverables.Files[0].SHA256 == "" {
 		t.Fatalf("result = %#v, want collected recovery with hash", result)
 	}
+	if !strings.HasPrefix(result.SourceVerification, "verified:") {
+		t.Fatalf("source verification = %q, want verified job/file-set association", result.SourceVerification)
+	}
+}
+
+func TestBatchCollectRejectsWrongJobFileSetAndPreservesSASLog(t *testing.T) {
+	t.Run("wrong-file-set", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1" {
+				_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-other","state":"completed","returnCode":0}`))
+				return
+			}
+			t.Fatalf("unexpected request %s %s; mismatched job must be rejected before collecting", r.Method, r.URL.Path)
+		}))
+		defer server.Close()
+		dir := t.TempDir()
+		stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+			"collect", "--file-set", "fs-1", "--job", "job-1", "--artifact-dir", dir, "--expect-file", "ae.rtf")
+		if err == nil || !strings.Contains(stdout, "batch.file_set_mismatch") {
+			t.Fatalf("collect error = %v stdout=%s, want file-set mismatch rejection", err, stdout)
+		}
+	})
+	t.Run("preserve-log", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
+				_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","logFile":"output/program.log","state":"completed","returnCode":0}`))
+			case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/output/ae.rtf":
+				_, _ = w.Write([]byte("{\\rtf1 recovered}"))
+			case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/output/program.log":
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("NOTE: synthetic SAS log\\n"))
+			default:
+				t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+			}
+		}))
+		defer server.Close()
+		dir := t.TempDir()
+		stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+			"collect", "--file-set", "fs-1", "--job", "job-1", "--artifact-dir", dir, "--expect-file", "output/ae.rtf")
+		if err != nil {
+			t.Fatalf("collect error = %v; stdout=%s", err, stdout)
+		}
+		var result batchCollectResult
+		if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+			t.Fatal(err)
+		}
+		if !result.OK || result.LogFile != "output/program.log" || result.Evidence.Log.Status != evidenceComplete || result.Log == nil || result.Log.Path != "log.txt" {
+			t.Fatalf("result = %#v", result)
+		}
+		content, err := os.ReadFile(filepath.Join(dir, "log.txt"))
+		if err != nil || !strings.Contains(string(content), "synthetic SAS log") {
+			t.Fatalf("preserved log = %q err=%v", content, err)
+		}
+	})
 }
 
 func TestBatchCollectIncompleteReturnsNonZero(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1" {
+			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","logFile":"program.log","state":"completed","returnCode":0}`))
+			return
+		}
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/batch/fileSets/fs-1/files/") {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"not found"}`))
@@ -64,7 +131,7 @@ func TestBatchCollectIncompleteReturnsNonZero(t *testing.T) {
 
 	dir := t.TempDir()
 	stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "t", "-o", "json",
-		"collect", "--file-set", "fs-1", "--artifact-dir", dir, "--expect-file", "ae.rtf")
+		"collect", "--file-set", "fs-1", "--job", "job-1", "--artifact-dir", dir, "--expect-file", "ae.rtf")
 	if err == nil {
 		t.Fatalf("batch collect error = nil, want incomplete delivery; stdout=%s", stdout)
 	}

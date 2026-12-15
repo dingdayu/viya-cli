@@ -12,111 +12,25 @@ import (
 	"time"
 )
 
-func TestBinaryComputeCountMismatchFailsStrictQC(t *testing.T) {
-	binary := buildCLIBinary(t)
-	for _, tc := range []struct {
-		name, countField string
-		wantPartial      bool
-	}{
-		{"decreased", `"count":2,`, true},
-		{"explicit-zero", `"count":0,`, true},
-		{"omitted", "", false},
-		{"null", `"count":null,`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			testBinaryComputeCount(t, binary, tc.countField, tc.wantPartial)
-		})
-	}
-}
-
-func testBinaryComputeCount(t *testing.T, binary, countField string, wantPartial bool) {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/compute/contexts":
-			_, _ = w.Write([]byte(`{"count":1,"items":[{"id":"ctx-1","name":"ctx"}]}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1":
-			_, _ = w.Write([]byte(`{"id":"session-1","state":"idle"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/compute/sessions/session-1/jobs":
-			_, _ = w.Write([]byte(`{"id":"job-1"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":
-			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","jobConditionCode":0}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/log":
-			if r.URL.Query().Get("start") == "2" {
-				_, _ = w.Write([]byte(`{` + countField + `"start":2,"limit":2,"items":[{"type":"line","line":"three"}]}`))
-			} else {
-				_, _ = w.Write([]byte(`{"count":3,"start":0,"limit":2,"items":[{"type":"line","line":"one"},{"type":"line","line":"two"}]}`))
-			}
-		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/listing":
-			w.Header().Set("Content-Type", "text/plain")
-			_, _ = w.Write([]byte(""))
-		default:
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer server.Close()
-
-	env := []string{"HOME=" + t.TempDir()}
-	stdout, _, code := runBinary(t, binary, env,
-		"run", "--base-url", server.URL, "--access-token", "t", "--session-id", "session-1",
-		"--qc", "strict", "-o", "json", "--code", "data _null_; run;")
-	if (code != 0) != wantPartial {
-		t.Fatalf("run exit code = %d, want failure %t; stdout=%s", code, wantPartial, stdout)
-	}
-	var runResult runResult
-	if err := json.Unmarshal([]byte(stdout), &runResult); err != nil {
-		t.Fatalf("decode run result: %v; stdout=%s", err, stdout)
-	}
-	wantEvidence := evidenceComplete
-	if wantPartial {
-		wantEvidence = evidencePartial
-	}
-	if runResult.Evidence.Log.Status != wantEvidence || (runResult.QC.Status == qcPassed) == wantPartial {
-		t.Fatalf("run result = %#v, want %s evidence", runResult, wantEvidence)
-	}
-
-	workflowPath := filepath.Join(t.TempDir(), "workflow.yaml")
-	if err := os.WriteFile(workflowPath, []byte(`version: 1
-name: count-mismatch
-steps:
-  - name: step
-    code: "data _null_; run;"
-`), 0o600); err != nil {
-		t.Fatalf("write workflow: %v", err)
-	}
-	stdout, _, code = runBinary(t, binary, env,
-		"workflow", "--base-url", server.URL, "--access-token", "t", "--session-id", "session-1",
-		"--qc", "strict", "-o", "json", "run", "--file", workflowPath)
-	if (code != 0) != wantPartial {
-		t.Fatalf("workflow exit code = %d, want failure %t; stdout=%s", code, wantPartial, stdout)
-	}
-	var workflowResult workflowRunResult
-	if err := json.Unmarshal([]byte(stdout), &workflowResult); err != nil {
-		t.Fatalf("decode workflow result: %v; stdout=%s", err, stdout)
-	}
-	if workflowResult.OK == wantPartial || (workflowResult.QC.Status == qcPassed) == wantPartial {
-		t.Fatalf("workflow result = %#v, want failure %t", workflowResult, wantPartial)
-	}
-	if len(workflowResult.Steps) == 0 {
-		t.Fatalf("workflow result has no steps: %#v", workflowResult)
-	}
-	step := workflowResult.Steps[0]
-	for len(step.Children) > 0 {
-		step = step.Children[0]
-	}
-	if step.Evidence.Log.Status != wantEvidence {
-		t.Fatalf("workflow step evidence = %#v, want %s log", step, wantEvidence)
-	}
-}
-
 func TestBinaryBatchCollectionRejectsInvalidAndTimedOutFiles(t *testing.T) {
 	binary := buildCLIBinary(t)
 	env := []string{"HOME=" + t.TempDir()}
 
 	runCollect := func(t *testing.T, handler func(http.ResponseWriter, *http.Request), timeout, expected string) (string, int) {
 		t.Helper()
-		server := httptest.NewServer(http.HandlerFunc(handler))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1" {
+				_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","logFile":"program.log","state":"completed","returnCode":0}`))
+				return
+			}
+			if r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/program.log" {
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("NOTE: synthetic log\n"))
+				return
+			}
+			handler(w, r)
+		}))
 		defer server.Close()
 		out, _, code := runBinary(t, binary, env,
 			"batch", "--base-url", server.URL, "--access-token", "t", "--timeout", timeout, "-o", "json",
@@ -127,6 +41,14 @@ func TestBinaryBatchCollectionRejectsInvalidAndTimedOutFiles(t *testing.T) {
 
 	t.Run("html", func(t *testing.T) {
 		out, code := runCollect(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/batch/jobs/job-1" {
+				_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","logFile":"program.log","state":"completed","returnCode":0}`))
+				return
+			}
+			if r.URL.Path == "/batch/fileSets/fs-1/files/program.log" {
+				_, _ = w.Write([]byte("NOTE: synthetic log\n"))
+				return
+			}
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(`<!doctype html><html><body>login</body></html>`))
 		}, "2s", "ae.rtf")
@@ -196,7 +118,7 @@ func TestBinaryBatchCollectionRejectsInvalidAndTimedOutFiles(t *testing.T) {
 				case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
 					_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
-					_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","returnCode":0}`))
+					_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","state":"completed","returnCode":0}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/ae.rtf":
 					w.Header().Set("Content-Type", tc.mediaType)
 					if tc.contentRange != "" {
@@ -276,7 +198,7 @@ parameters:
 			}
 		}))
 		defer server.Close()
-		out, _, code := runBinary(t, binary, env, "reports", "--base-url", server.URL, "--access-token", "t", "-o", "json", "create", "--file", specPath)
+		out, _, code := runBinary(t, binary, env, "va", "--base-url", server.URL, "--access-token", "t", "-o", "json", "create", "--file", specPath)
 		if code == 0 {
 			t.Fatalf("reports create exit code = 0, want mismatch; stdout=%s", out)
 		}
@@ -309,7 +231,7 @@ parameters:
 			}
 		}))
 		defer server.Close()
-		out, _, code := runBinary(t, binary, env, "reports", "--base-url", server.URL, "--access-token", "t", "-o", "json", "create", "--file", specPath)
+		out, _, code := runBinary(t, binary, env, "va", "--base-url", server.URL, "--access-token", "t", "-o", "json", "create", "--file", specPath)
 		if code == 0 {
 			t.Fatalf("reports create exit code = 0, want unverified; stdout=%s", out)
 		}
@@ -329,7 +251,7 @@ parameters:
 		}))
 		defer server.Close()
 		outPath := filepath.Join(t.TempDir(), "preview.png")
-		out, _, code := runBinary(t, binary, env, "reports", "--base-url", server.URL, "--access-token", "t", "-o", "json", "preview", "--id", "r-1", "--format", "png", "--out", outPath)
+		out, _, code := runBinary(t, binary, env, "va", "--base-url", server.URL, "--access-token", "t", "-o", "json", "preview", "--id", "r-1", "--format", "png", "--out", outPath)
 		if code == 0 {
 			t.Fatalf("preview exit code = 0, want incomplete PNG failure; stdout=%s", out)
 		}
@@ -345,7 +267,7 @@ parameters:
 		}))
 		defer server.Close()
 		outPath := filepath.Join(t.TempDir(), "preview.png")
-		out, _, code := runBinary(t, binary, env, "reports", "--base-url", server.URL, "--access-token", "t", "-o", "json", "preview", "--id", "r-1", "--format", "png", "--out", outPath)
+		out, _, code := runBinary(t, binary, env, "va", "--base-url", server.URL, "--access-token", "t", "-o", "json", "preview", "--id", "r-1", "--format", "png", "--out", outPath)
 		if code == 0 {
 			t.Fatalf("preview exit code = 0, want pending failure; stdout=%s", out)
 		}

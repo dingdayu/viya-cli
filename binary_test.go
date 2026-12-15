@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,11 @@ import (
 func buildCLIBinary(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "viya-cli")
+	name := "viya-cli"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(dir, name)
 	cmd := exec.Command("go", "build", "-o", binary, ".")
 	cmd.Dir = "."
 	output, err := cmd.CombinedOutput()

@@ -203,7 +203,7 @@ func typedLineDiagnostics(line viya.ComputeLogLine, lineNumber int) []sasDiagnos
 	if severity == "" {
 		return nil
 	}
-	return []sasDiagnostic{{Severity: severity, Line: lineNumber, Message: strings.TrimSpace(line.Line)}}
+	return []sasDiagnostic{newSASDiagnostic(severity, lineNumber, strings.TrimSpace(line.Line))}
 }
 
 func diagnosticPrefixSeverity(line string, includeNotes bool) string {
