@@ -624,7 +624,16 @@ func compareRecoveredHash(original, observed string) (originalOut, observedOut, 
 	}
 }
 
-func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutput, mountList []project.Mount) (runRecordOutput, []string, bool) {
+type recoveredOutputChannel struct {
+	ctx         context.Context
+	client      *viya.Client
+	sessionID   string
+	artifactDir string
+	taskID      string
+	index       int
+}
+
+func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutput, mountList []project.Mount, channel recoveredOutputChannel) (runRecordOutput, []string, bool) {
 	output := recorded
 	original := strings.TrimSpace(recorded.OriginalSHA256)
 	if original == "" {
@@ -648,6 +657,79 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 		output.ObservedSHA256 = ""
 		output.HashCheck = "not_checked"
 		previousStatus := output.Status
+		if output.Verify == "bytes" && channel.client != nil && channel.sessionID != "" &&
+			output.ServerPath != "" && sdkSupportsComputeFileRead(channel.client) {
+			readCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			content, readErr := readComputeFileViaSession(readCtx, channel.client, channel.sessionID, output.ServerPath, maxComputeFileReadBytes)
+			cancel()
+			if readErr != nil {
+				output.Status = deliverableUnreadable
+				output.Source = "compute-file-session"
+				output.Verification = "compute-file-read-failed"
+				output.Error = "storage " + output.Storage + " is not mapped and the Compute file read channel failed: " + readErr.Error()
+				problem("task output " + output.Name + ": " + output.Error)
+				return output, problems, true
+			}
+			output.Source = "compute-file-session"
+			output.Bytes = content.Bytes
+			if formatErr := validateComputeFileFormat(firstNonEmpty(output.Path, output.Name), content.Content, content.ContentType); formatErr != nil {
+				output.Status = deliverableInvalid
+				output.Verification = "compute-file-format-invalid"
+				output.Error = formatErr.Error()
+				problem("task output " + output.Name + " is invalid: " + output.Error)
+				return output, problems, true
+			}
+			origOut, obsOut, check, verification, mismatch := compareRecoveredHash(original, content.SHA256)
+			output.OriginalSHA256 = origOut
+			output.SHA256 = origOut
+			output.ObservedSHA256 = obsOut
+			output.HashCheck = check
+			output.Verification = verification
+			if mismatch {
+				output.Status = deliverableChanged
+				output.Error = fmt.Sprintf("Compute file content changed: observed SHA-256 %s does not match recorded original SHA-256 %s; original hash preserved and new bytes are not attributed to the original job", obsOut, origOut)
+				problem("task output " + output.Name + ": " + output.Error)
+				return output, problems, true
+			}
+			if channel.artifactDir != "" && channel.taskID != "" {
+				relDir := filepath.Join("outputs", fmt.Sprintf("%02d-%s", channel.index, sanitizeArtifactName(channel.taskID)))
+				target, err := resolveWithinRoot(channel.artifactDir, filepath.Join(relDir, filepath.Base(output.Path)))
+				if err != nil {
+					output.Status = deliverableUnreadable
+					output.Verification = "recovered-output-path-invalid"
+					output.Error = err.Error()
+					problem("task output " + output.Name + ": " + output.Error)
+					return output, problems, true
+				}
+				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+					output.Status = deliverableUnreadable
+					output.Error = err.Error()
+					problem("task output " + output.Name + ": " + output.Error)
+					return output, problems, true
+				}
+				if err := writeFileExclusive(target, content.Content, 0o600); err != nil {
+					output.Status = deliverableUnreadable
+					output.Verification = "recovered-output-write-failed"
+					output.Error = err.Error()
+					problem("task output " + output.Name + ": " + output.Error)
+					return output, problems, true
+				}
+				relative, _ := filepath.Rel(channel.artifactDir, target)
+				output.RecoveredPath = filepath.ToSlash(relative)
+			}
+			if check == "first_read" {
+				output.Status = deliverableObserved
+				output.Verification = "compute-file-first-bytes-read"
+				output.Error = "no recorded original SHA-256; bytes were read for the first time on this recovery and are not verified against the original job"
+				output.HandoffReady = false
+				problem("task output " + output.Name + ": " + output.Error)
+				return output, problems, true
+			}
+			output.Status = planDeliverableVerified
+			output.Verification = "compute-file-sha256-matches-original-and-format"
+			output.HandoffReady = true
+			return output, problems, false
+		}
 		if output.Verify == "bytes" {
 			output.Status = deliverableUnsupported
 			output.Verification = "bytes-unverified"
@@ -911,7 +993,11 @@ func recoverComputePlan(ctx context.Context, client *viya.Client, record runReco
 			}
 		}
 		for _, recorded := range recordOutputsForTask(record, task.ID) {
-			output, problems, hasProblem := verifyRecoveredPlanOutput(recorded, allRecords, mountList)
+			channel := recoveredOutputChannel{
+				ctx: ctx, client: client, sessionID: task.SessionID,
+				artifactDir: opts.artifactDir, taskID: task.ID, index: index + 1,
+			}
+			output, problems, hasProblem := verifyRecoveredPlanOutput(recorded, allRecords, mountList, channel)
 			entry.Outputs = append(entry.Outputs, output)
 			for _, message := range problems {
 				addFailure(message)
@@ -1540,7 +1626,7 @@ func recoverJobExecution(ctx context.Context, client *viya.Client, record runRec
 		return
 	}
 	result.SubmissionStatus = submissionRemoteTerminated
-	logInfo, logErr := client.GetJobExecutionJobLogInfo(ctx, jobID)
+	logInfo, logErr := getJobExecutionJobLog(ctx, client, jobID)
 	if logErr != nil {
 		result.Evidence.Log = newEvidencePart(evidenceMissing)
 		result.Evidence.Log.Error = logErr.Error()
@@ -1556,6 +1642,9 @@ func recoverJobExecution(ctx context.Context, client *viya.Client, record runRec
 				status = evidenceEmpty
 			}
 			result.Evidence.Log = evidenceTextPart(logInfo.Content, status, "job-logLocation")
+			if logInfo.UsedBounded {
+				result.Evidence.Log.Source = "job-logLocation-bounded"
+			}
 			result.LogText = logInfo.Content
 			result.rawLog = logInfo.Content
 			result.logArtifactName = "job-log.txt"

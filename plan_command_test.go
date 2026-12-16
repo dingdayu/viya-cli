@@ -280,24 +280,33 @@ func TestComputePlanCheckOffline(t *testing.T) {
 func TestComputePlanCheckRejectsUnmappedBytes(t *testing.T) {
 	planPath, _ := writePlanFixture(t, t.TempDir())
 	stdout, _, err := executeCLI("compute", "plan", "check", "--file", planPath, "-o", "json")
-	if err == nil {
-		t.Fatalf("check error = nil, want unsupported byte verification; stdout=%s", stdout)
-	}
 	var result planCheckResult
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
-		t.Fatalf("decode: %v", err)
+		t.Fatalf("decode: %v; stdout=%s", err, stdout)
 	}
-	if result.OK {
-		t.Fatalf("result = %#v, want failure", result)
-	}
-	found := false
-	for _, issue := range result.Issues {
-		if strings.Contains(issue.Message, "requires a local mount") {
-			found = true
+	if sdkTypeSupportsComputeFileRead() {
+		// The candidate SDK exposes the read-only Compute file channel, so an
+		// unmapped verify: bytes output can be checked in-pod without a client
+		// mount; the legacy pinned SDK still rejects it at offline preflight.
+		if err != nil || !result.OK {
+			t.Fatalf("check error = %v stdout=%s result=%#v, want Compute file channel accepted", err, stdout, result)
 		}
-	}
-	if !found {
-		t.Fatalf("issues = %#v", result.Issues)
+	} else {
+		if err == nil {
+			t.Fatalf("check error = nil, want unsupported byte verification; stdout=%s", stdout)
+		}
+		if result.OK {
+			t.Fatalf("result = %#v, want failure", result)
+		}
+		found := false
+		for _, issue := range result.Issues {
+			if strings.Contains(issue.Message, "requires a local mount") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("issues = %#v", result.Issues)
+		}
 	}
 
 	mounted, _, err := executeCLI("compute", "plan", "check", "--file", planPath, "-o", "json",

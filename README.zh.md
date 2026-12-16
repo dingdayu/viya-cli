@@ -111,15 +111,17 @@ viya-cli run --file program.sas --qc strict --print-log
 
 ```bash
 viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
-  --artifact-dir ./artifacts/tlf-001 --log-file output/program.log \
+  --artifact-dir ./artifacts/tlf-001 \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-正式 Batch 交付与普通下载分开。声明预期文件（`--expect-file` 或 `--expect-nas`）即为正式交付：必须确认远端 job 记录的 `fileSetId` 与实际创建的 file set 一致，保全独立 SAS log（`--log-file`、`--log-nas` 或 job 记录返回的 `logFile`），并核验每个必需文件（非空、完整 PDF/RTF、名称/大小/SHA-256）。STDOUT/STDERR 不能替代 SAS log。关联未确认、日志缺失或预期文件缺失/不可读/损坏时返回准确状态并保留自建 file set；重复文件名、非法名称以及缺少 `--artifact-dir` 会在提交前拒绝。
+正式 Batch 交付与普通下载分开。声明预期文件（`--expect-file` 或 `--expect-nas`）即为正式交付：必须确认远端 job 记录的 `fileSetId` 与实际创建的 file set 一致，自动发现并保全 Batch 自然产生的独立 SAS log，并核验每个必需文件（非空、完整 PDF/RTF、名称/大小/SHA-256）。日志发现基于已验证的服务端元数据：优先 job 记录的 `logFile`，否则在 Batch file set 中寻找唯一的 `.log` 成员（优先匹配 `<program>.log`）。日志缺失或不唯一会使正式交付失败并保留自建 file set。`logDiscovery` 记录 `selected`、`reference_only`、`missing`、`ambiguous`、收集通道、候选和是否完成字节核验。STDOUT/STDERR 不能替代 SAS log。关联未确认、日志缺失/歧义或预期文件缺失/不可读/损坏时返回准确状态并保留自建 file set；重复文件名、非法名称以及缺少 `--artifact-dir` 会在提交前拒绝。
 
-`batch run` 会创建 file set、上传程序、提交 Batch REST v1 请求，并在创建远端资源前写入运行记录。作业 POST 前先持久化 `submissionStatus=submitting`；该写盘失败则不发送 POST；服务端已收到 POST 后本地进程被杀，磁盘留下 `submitting`，只读恢复会保守报告 `submission_unknown`，不猜 ID、不自动重试。明确 4xx 拒绝记为 `submission_rejected`；超时/响应丢失不能变回 `not_submitted`。`manifest.json`、checkpoint 和 `result.json` 记录实际创建的 `fileSetId` 与 `jobId`。本地超时/取消不等于远端取消。失败后不静默切换适配器或后端：`--batch-adapter` 只接受已验证的 SDK `rest-v1`，从 NAS 路径启动程序在 SDK v1 中明确报不支持。目标 Batch 版本的 `logFile`/`listFile`/`outputDir` 落点仍需部署验收。
+`batch run` 会创建 file set、上传程序、提交 Batch 请求，并在创建远端资源前写入运行记录。默认使用 Batch REST v1；`--batch-adapter auto` 仅在需要 v2 原生字段时选择 v2，`rest-v1`/`rest-v2` 为显式选择。v1 请求不会携带非空 v2 专用字段；`auto`/`rest-v2` 在 `--rem-log-path`、`--list-file`、`--output-dir` 时使用 Batch v2。作业 POST 前先持久化 `submissionStatus=submitting`；该写盘失败则不发送 POST；服务端已收到 POST 后本地进程被杀，磁盘留下 `submitting`，只读恢复会保守报告 `submission_unknown`，不猜 ID、不自动重试。明确 4xx 拒绝记为 `submission_rejected`；超时/响应丢失不能变回 `not_submitted`。`manifest.json`、checkpoint 和 `result.json` 记录实际创建的 `fileSetId` 与 `jobId`。本地超时/取消不等于远端取消。失败后不静默切换适配器或后端。
 
-`batch run --project examples/project.yaml --mount shared=/mnt/...` 复用项目 `runs.batch` context 默认值，把声明的 Raw 快照绑定为 SAS 端 `VIYA_INPUT_<RAW>` 路径（不上传 Raw），并支持明确的目的地组合：程序走 file set 上传（NAS 程序路径明确不支持/待验），Raw 留 NAS，TFL 走 file set（`--expect-file`）或 NAS（`--expect-nas storage:path`），SAS log 走 file set（`--log-file`）或 NAS（`--log-nas storage:path`）。NAS 输出和 SAS log 通过同一项目清单解析并使用本次运行独有的 run ID 目录；嵌套存储别名、本地挂载别名、日志与输出冲突、声明前缀冲突、覆盖项目程序/宏/Raw/Shell 都会在离线预检拒绝。NAS 程序直接启动、Batch v2 远端落点和无挂载字节读取在锁定 SDK 与目标部署验证前不启用；无通道时只允许引用型调试，与正式交付分开，失败不换适配器、不重提。
+`--rem-log-path` 是唯一公开的 Batch 原生日志写入路径选项。Pod 绝对路径（如 `/pubdata/project/.../program.log`）无需项目挂载即可提交；只有通过项目映射存储或其他已验证通道才收集字节，否则结果明确记录为 `reference`。裸文件名（如 `program.log`）表示相对于远端 Batch 输出目录（如提供 `--output-dir`），本身不承诺日志会出现在 file set 中。新命令界面移除了 run 侧旧日志覆盖选项和公开 NAS 日志选项；带 NAS 日志引用的历史运行记录仍可用 `recover` 只读恢复。`--list-file`、`--output-dir` 为 Batch v2 原生远端落点字段，实际 pod 落点和权限仍需目标部署验收。通过临时 `go.work` 链接候选 SDK 时，CLI 会自动使用严格版本化请求媒体类型、类型化提交回执和有界 Compute 文件读取；仓库仍固定 `go-viya v1.1.0`，不提交本地 `replace`。
+
+`batch run --project examples/project.yaml --mount shared=/mnt/...` 复用项目 `runs.batch` context 默认值，把声明的 Raw 快照绑定为 SAS 端 `VIYA_INPUT_<RAW>` 路径（不上传 Raw），并通过显式挂载按路径段映射绑定每次运行的 SAS 端 `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR`（以及 `VIYA_PROJECT_ROOT` 和输出绑定）。Git 检出或 stdin 程序仍获得 SAS 端项目/输入绑定，但不会猜测 Pod 程序路径，也不会注入本机路径。CLI 不覆盖 `_SASPROGRAMFILE`，不执行任意 autoexec。程序来源记录分别保存本地提交代码哈希、推导的 Pod 路径、实际 Pod 读取来源/file set 成员；推导路径或预检存在都不等于字节核验。已有 `.sas` 保留自己的路径初始化与 `%include` 逻辑。目的地可混合 file set（`--expect-file`）与 NAS（`--expect-nas storage:path`）；NAS 输出通过项目清单解析并使用本次运行独有的 run ID 目录；嵌套存储别名、本地挂载别名、日志与输出冲突、声明前缀冲突、覆盖项目程序/宏/Raw/Shell 都会在离线预检拒绝。从 NAS 路径直接启动程序仍明确不支持。
 
 本地超时后只读恢复收集而不重提作业：
 
@@ -130,7 +132,7 @@ viya-cli batch collect --file-set fs-123 --job job-123 \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-`batch collect` 只读取 job 记录与 file set，不创建作业、不删除 file set，也不声称原运行成功。正式收集要求记录中的 job ID 与 `--file-set` 关联一致、独立 SAS log 和全部预期文件；错误 job/file set 在任何下载前拒绝，缺关联/日志/下载失败返回非零状态。`--download-only` 执行普通下载，不声称已验证 job 来源或正式 SAS log。`--expect-nas`/`--log-nas` 需要项目清单和本机挂载；无挂载时只记录引用，不能通过正式交付。优先使用 `viya-cli recover --run-record <artifact-dir>` 从运行记录恢复（见下文）；按 ID 的 `session evidence`、`job status/log`、`batch collect` 仍是人工入口，不像 `recover` 那样绑定原环境身份。
+`batch collect` 只读取 job 记录与 file set，不创建作业、不删除 file set，也不声称原运行成功。`--log-file` 只选择 Batch file set 中已存在的文件名（不接受 Pod/NAS 路径，也不会触发写入）；省略时可由 job 记录的 `logFile` 选择日志。正式收集要求记录中的 job ID 与 `--file-set` 关联一致、字节核验的独立 SAS log 和全部预期文件；错误 job/file set 在任何下载前拒绝，缺关联/日志歧义/下载失败返回非零状态。`--download-only` 执行普通下载，不声称已验证 job 来源或正式 SAS log。`--expect-nas` 需要项目清单和本机挂载；无挂载时只记录引用，不能通过正式交付。优先使用 `viya-cli recover --run-record <artifact-dir>` 从运行记录恢复（见下文）；按 ID 的 `session evidence`、`job status/log`、`batch collect` 仍是人工入口，不像 `recover` 那样绑定原环境身份。
 ## 共享项目与 NAS 路径
 
 `examples/project.yaml` 是版本化临床项目清单（`kind: clinical-project`、`version: 1`）。它记录逻辑存储名及其 SAS 端根目录（`/pubdata/project/cm000/00000/demo`）、程序/宏/Raw 快照/TFL Shell 引用、预期产物、运行默认值和复核规则；不含凭证、租户 URL、本机挂载或研究数据行。
@@ -144,11 +146,11 @@ viya-cli batch collect --file-set fs-123 --job job-123 \
 | UNC | `--mount shared=//fileserver/share/project/cm000/00000/demo` |
 | 无挂载 | 不传 mount，仅报告服务器引用 |
 
-`VIYA_CLI_STORAGE_MOUNTS="shared=/mnt/...,tfl=/mnt/..."` 和 `VIYA_CLI_MOUNT_SHARED` 可代替 flag。映射按存储名和相对路径段匹配，CLI 不会猜测 `/pubdata` 在本机存在。挂载根是边界：`..`、Windows 盘符/UNC 项目路径和逃逸挂载根的符号链接都会被拒绝。
+`VIYA_CLI_STORAGE_MOUNTS="shared=/mnt/...,tfl=/mnt/..."` 和 `VIYA_CLI_MOUNT_SHARED` 可代替 flag。`run`、`compute plan`、`batch` 共用按路径段的 client↔Pod 解析：Windows 盘符/SMB、UNC、Linux NFS 挂载根按完整路径段匹配（Windows/UNC 按大小写规则），保留空格、`+` 和非 ASCII 字符；嵌套根使用一致的最长匹配，兄弟目录边界和逃逸符号链接被拒绝，冲突的重叠别名报错。CLI 不会猜测 `/pubdata` 在本机存在。清单中的存储相对路径仍拒绝绝对路径、盘符、UNC 和逃逸 `..`。来源记录分开保存本地提交代码/哈希、推导 Pod 路径和实际 Pod 读取来源；推导路径或预检存在性都不是 Pod 字节核验。
 
 路径冲突在解析项目存储根和挂载之后按实际 SAS 端路径（有映射时同时按本机路径）检查，不再只比较 `storage + 相对路径`。同一路径允许多个读；两个写者、输出覆盖程序/Raw/宏/Shell/输入、大小写/分隔符别名、嵌套存储根、可识别的本地映射别名以及文件和目录前缀冲突都会被拒绝。没有客户端挂载时仍能检查服务端路径冲突。本机锁只作本地安全网，不冒充跨机器 NAS 隔离。
 
-已有 `.sas` 保留自己的路径初始化、`%include` 和写出逻辑。CLI 管理的输出（默认 `allocation: run`）分配稳定、可持久化的 run ID，写入 `<dir>/<runId>/` 独有的 NAS 目录；中间文件与下游 `from: task.output` 输入引用同一个已解析路径，重跑创建新路径，恢复只读旧路径。固定或外部管理的路径必须显式声明 `allocation: fixed` 与 `verify: reference`；CLI 不改写 SAS 正文，只记录引用，不声称同名文件是本次产生的。临时代码只获得 SAS 端绑定（`VIYA_PROJECT_ROOT`、`VIYA_INPUT_<NAME>`，以及逐输出 `VIYA_OUTPUT_DIR_<KEY>`/`VIYA_OUTPUT_PATH_<KEY>`/`VIYA_OUTPUT_FILE_<KEY>`；仅当所有输出同目录时才设置 `VIYA_OUTPUT_DIR`），不注入 Windows 盘符、UNC 或本机路径。
+已有 `.sas` 保留自己的路径初始化、`%include` 和写出逻辑。CLI 管理的输出（默认 `allocation: run`）分配稳定、可持久化的 run ID，写入 `<dir>/<runId>/` 独有的 NAS 目录；中间文件与下游 `from: task.output` 输入引用同一个已解析路径，重跑创建新路径，恢复只读旧路径。固定或外部管理的路径必须显式声明 `allocation: fixed` 与 `verify: reference`；CLI 不改写 SAS 正文，只记录引用，不声称同名文件是本次产生的。临时代码只获得 SAS 端绑定（显式挂载或存储引用推导出的 `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR`、`VIYA_PROJECT_ROOT`、`VIYA_INPUT_<NAME>`，以及逐输出 `VIYA_OUTPUT_DIR_<KEY>`/`VIYA_OUTPUT_PATH_<KEY>`/`VIYA_OUTPUT_FILE_<KEY>`；仅当所有输出同目录时才设置 `VIYA_OUTPUT_DIR`），复用 session 时显式清空不适用的 CLI 绑定；不覆盖 `_SASPROGRAMFILE`，不执行 autoexec。Git 检出或 stdin 程序仍获得 SAS 端项目/输入绑定，但不注入本机路径。SAS 代码中不出现 Windows 盘符、UNC 或本机路径。
 
 `viya-cli project check --file examples/project.yaml -o json` 离线校验清单并报告已映射/未映射存储。远端路径解析与数据发现分开：对本地映射的 CSV/XLSX Raw 快照输出受控、无记录行的字段名、推断类型、标签（有则给）和缺失计数；未映射或 SAS 专用格式（如 `sas7bdat`）明确标为 `uncheckable`。清单声明、本地实际观测与不可检查分开报告，绝不返回记录值；离线检查无网络调用、无写入。
 ## Compute 计划
@@ -168,11 +170,11 @@ viya-cli compute plan run --file examples/plan.yaml \
 
 任务默认使用隔离 Compute session。需要传递 WORK 或宏时，让任务使用同一个显式 `session`：该组同一时刻只允许一个作业，且组内任务必须由 `needs` 确定顺序。分支通过持久化数据交接（`from: prepare.analysis`），而不是靠共享 session。每个任务分开记录节点执行（`executionStatus`）、日志门禁（`logGateStatus`/`qc`）与产物状态（`artifactStatus`/`outputs`）。失败任务阻断其依赖节点，独立分支继续；下游只在其显式依赖与所需输入满足约定后启动。缺失、不可读、损坏或未达到声明验证级别的输入会阻断消费节点并指出具体输入。参考路径本身不能放行依赖：无本地挂载时可用 pod 内 SAS 存在性检查作为内部交接条件，并与正式字节交付分开记录。只有完整 SAS 日志中唯一、精确输出的标记才可信；SAS 源码回显、重复/冲突标记、格式错误标记、缺标记以及部分/缺失日志都会阻断依赖节点。
 
-产物是项目存储路径。CLI 管理的输出使用上述 run ID 目录，并保留 `declaredPath`（模板）、`path`/`serverPath`（实际路径）、来源、核验方式、大小和 SHA-256。`verify: bytes` 要求本机挂载，读取字节并拒绝空文件和明显损坏的 PDF/RTF。无挂载时 `verify: reference` 只记录服务器路径并明确未核验字节，不是正式字节交付。`role: intermediate` 标记非 TFL 数据交接件。无法核验的必需产物在提交前拒绝或阻断消费节点；仍有恢复价值的 session 保留，清理状态如实记录且不覆盖原始失败原因。
+产物是项目存储路径。CLI 管理的输出使用上述 run ID 目录，并保留 `declaredPath`（模板）、`path`/`serverPath`（实际路径）、来源、核验方式、大小和 SHA-256。`verify: bytes` 使用本机挂载，或在链接候选 SDK（临时 `go.work`）时使用只读 Compute 文件通道，执行范围、大小、媒体类型、完整性、格式和 SHA-256 校验并拒绝空文件和明显损坏的 PDF/RTF；无通道时 `verify: reference` 只记录服务器路径并明确未核验字节，不是正式字节交付。任务 `source` 分开记录本地提交代码/哈希、推导 Pod 路径和实际 Pod 读取来源。`role: intermediate` 标记非 TFL 数据交接件。无法核验的必需产物在提交前拒绝或阻断消费节点；仍有恢复价值的 session 保留，清理状态如实记录且不覆盖原始失败原因。
 
 `--include-output` 在计划 JSON 中内嵌原始日志/listing；默认不内嵌。诊断区分 `logLine`（及兼容 `line`）与仅在有已验证映射时才填写的 `sourceFile`/`sourceLine`，无法映射不猜。本地等待中断时保留已提交 job ID 和 session，不自动重提；提交无 job ID 记为 `submission_unknown` 并保留 session。
 
-Batch 仍是独立执行路径：已验证 SDK 适配器发送 Batch REST v1，不能直接启动 NAS 程序；file set 与 NAS 目的地组合按上文显式声明。目标 Batch 版本的 `logFile`/`listFile`/`outputDir` 落点和权限仍属部署验收项。
+Batch 仍是独立执行路径：请求默认 Batch REST v1；`--batch-adapter auto` 仅在提供 `--rem-log-path`、`--list-file` 或 `--output-dir` 时使用 v2，`rest-v1`/`rest-v2` 为显式选择，v1 不会携带非空 v2 字段；不能直接启动 NAS 程序。通过临时 `go.work` 链接候选 SDK 时，CLI 使用严格版本化媒体类型和类型化提交回执；目标 Batch 版本的 `logFile`/`listFile`/`outputDir` 落点和权限仍属部署验收项。
 ## Studio Flow 与代码审阅
 
 ```bash
@@ -245,7 +247,8 @@ viya-cli recover --run-record ./artifacts/tlf-001 \
 ## 迁移说明
 
 - `run` 文本输出默认是摘要；`--print-log` 打印已收集的日志/listing，失败时同样生效。JSON 仅在 `--include-output` 时包含原始文本。
-- `batch run` JSON 默认不含 STDOUT/STDERR；正式 Batch 交付（声明预期文件）现在要求已验证 job/file set 关联与独立 SAS log；普通下载使用 `batch collect --download-only`。从持久化 ID 恢复请用 `recover --run-record`，不重提作业。
+- `batch run` JSON 默认不含 STDOUT/STDERR；正式 Batch 交付（声明预期文件）要求已验证 job/file set 关联与字节核验的独立 SAS log，日志从 job/file set 元数据自动发现；`--rem-log-path` 是唯一公开的 Batch 原生日志路径选项（Pod 绝对路径或相对于远端输出目录的裸文件名）。新界面移除 run 侧日志覆盖与公开 NAS 日志选项；带 NAS 日志引用的历史记录仍可只读恢复。`batch collect --log-file` 只选择 file set 中已存在的日志。普通下载使用 `batch collect --download-only`；从持久化 ID 恢复请用 `recover --run-record`，不重提作业。
+- `run`、`compute plan`、`batch` 支持 `--project`/`--mount` 的按路径段 client→Pod 映射，按运行绑定 SAS 端程序路径/目录变量，并在复用 session 时刷新/清空旧值；不覆盖 `_SASPROGRAMFILE`，不向 SAS 注入本机路径。结果 `source` 分开记录本地提交代码/哈希、推导 Pod 路径和实际 Pod 读取来源/file set 成员。
 - CLI 管理的 plan 输出写入声明路径下的本次 run ID 目录，不再直接写声明模板路径；外部管理的固定路径请显式使用 `allocation: fixed` + `verify: reference`。
 - 默认 QC 会让“已完成但日志含 SAS ERROR”的作业失败；`--qc off` 恢复只记录诊断。
 - `job cancel` 更新状态（`PUT .../state?value=canceled`），不再 DELETE 作业记录。
@@ -265,12 +268,12 @@ viya-cli recover --run-record ./artifacts/tlf-001 \
 | 官方 `sas-viya` 缓存 | 宽容解析、profile、过期、只读、错配测试 | 已安装官方 CLI 版本的实际路径与格式 |
 | Compute context/session | 优先级、歧义、成对校验、session 复用 | 部署是否暴露 session→context 链接 |
 | Compute log/listing | typed 行类型、分页、回退、空/缺失/部分、重复/错位/短页/中断 | 目标 Compute 版本的媒体类型与分页行为 |
-| Job Execution | request 提交、request 版本快照、状态更新、`logLocation`、同源、有界等待失败、明显 HTML/JSON 错误日志保守拒绝 | provider 日志媒体类型与异步行为；锁定 SDK 不暴露媒体类型，无法证明非 HTML 的模糊响应为完整 SAS 日志 |
-| Batch | returnCode、正式交付关联/日志/文件校验、超时保留、checkpoint ID、响应丢失不重试、`batch collect` 恢复、项目/NAS 路径解析（mock） | REST v1 请求版本与 `logFile`/`listFile`/`outputDir` 落点、权限/lockdown、NAS 程序启动支持、上传程序/读 NAS Raw/写 NAS TFL/日志留 file set 混合交接 |
-| Compute 计划 | 离线解析服务端/本机路径冲突、run ID 输出隔离、fixed 引用语义、DAG 输入门禁、严格存在性标记解析、session 清理保留/决策、SYSCC=4 warning、`--include-output` | 真实 Compute session 限制、媒体类型、pod 内存在性检查行为、Windows SMB 与 Linux NFS 同快照与只读恢复 |
-| 项目/NAS 映射与数据发现 | 路径段映射、无挂载引用、盘符/UNC 拒绝、符号链接边界、无记录行 CSV/XLSX 发现 | 真实 SMB/NFS 挂载语义、Windows 大小写行为、授权环境上的 SAS `sas7bdat` 探查 |
-| 运行记录与恢复 | POST 前 `submitting` 持久化、明确拒绝/未知区分、POST 后杀进程、ID 持久化、缺 endpoint/错后端零请求校验、运行中/失败证据完整/不完整恢复、SYSCC 与策略复用及旧记录不伪造 QC、逐节点日志落盘与 `--include-output`、NAS 原哈希比较/首次读取区分、写盘失败 | 真实保留 session/file set 的恢复与目标端点身份 |
-| 结果契约 | run/plan/Batch/job/recover/project 的 JSON schema 与真实 mock 输出校验；预检失败 JSON | 部署相关额外媒体/错误字段 |
+| Job Execution | request 提交、request 版本快照、状态更新、`logLocation`、同源、有界等待失败、明显 HTML/JSON 错误日志保守拒绝；候选 SDK 在临时 `go.work` 下的有界媒体类型/状态读取 | 目标版本的 provider 日志媒体类型与异步行为；固定 SDK v1.1.0 仍缺少媒体类型元数据 |
+| Batch | returnCode、默认独立 SAS log 发现、缺失/歧义导致正式交付失败并保留 file set、`--rem-log-path` 绝对/裸路径语义及映射/引用收集、v1/v2 字段隔离、适配器预检拒绝、隐藏旧 NAS 标志与历史恢复、`batch collect --log-file` 仅选择、超时保留、checkpoint ID、响应丢失不重试、项目/NAS 路径解析（mock） | Batch REST v1/v2 原生 `logFile`/`listFile`/`outputDir` 落点、权限/lockdown、默认 file set 日志布局、Pod 日志映射收集、NAS 程序启动支持、上传程序/读 NAS Raw/写 NAS TFL/独立 SAS log 混合交接 |
+| Compute 计划 | 离线解析服务端/本机路径冲突、run ID 输出隔离、fixed 引用语义、DAG 输入门禁、严格存在性标记解析、session 清理保留/决策、SYSCC=4 warning、`--include-output`、共享程序路径/目录绑定与旧值清理、候选 SDK 无挂载 Compute 文件核验 | 真实 Compute session 限制、媒体类型、pod 内存在性检查行为、Compute 文件接口可用性/lockdown、Windows SMB 与 Linux NFS 同快照与只读恢复 |
+| 项目/NAS 映射与数据发现 | Windows 盘符/UNC/Linux NFS 按路径段 client↔Pod 映射、嵌套根、边界、符号链接、空格/`+`/非 ASCII、冲突、无挂载引用、无记录行 CSV/XLSX 发现 | 真实 SMB/NFS 挂载语义、Windows 大小写行为、授权环境上的 SAS `sas7bdat` 探查 |
+| 运行记录与恢复 | POST 前 `submitting` 持久化、明确拒绝/未知区分、POST 后杀进程、ID 持久化、缺 endpoint/错后端零请求校验、运行中/失败证据完整/不完整恢复、SYSCC 与策略复用及旧记录不伪造 QC、逐节点日志落盘与 `--include-output`、NAS 原哈希比较/首次读取区分、写盘失败、历史 NAS 日志记录恢复、候选 SDK Compute 文件读取/恢复 | 真实保留 session/file set 的恢复与目标端点身份 |
+| 结果契约 | run/plan/Batch/job/recover/project 的 JSON schema 与真实 mock 输出校验，含 `source`、`logDiscovery`、`reference`/`ambiguous` 证据及 `recoveredPath`；预检失败 JSON | 部署相关额外媒体/错误字段 |
 | 合成研究 | 实际 CSV/XLSX 快照、期望 cells、SAP 4 受试者/8 访视；SAS `qc.sas` 从原始快照独立重算表格分母与 listing cells 并与实际 cells 比较；Go 期望文件校验仅作辅助 | 真实 SAS 执行 ODS 和 QC 程序（含分母/访视值/缺失值篡改负例）、ODS 视觉复核、与官方 `sas-viya` 执行同一合成任务的对比 |
 | Windows | CI 构建/vet/单测及路径/挂载单测 | 实机安装与映射盘运行（部署验收；本地交叉编译不等于原生 CI） |
 | Studio 代码导出 | 请求/响应契约、空代码拒绝、不执行 | `getGeneratedCode` 可用性、路径语义、读取会话副作用 |
@@ -316,7 +319,7 @@ viya-cli recover --run-record ./artifacts/tfl-plan-001 \
 
 # 正式 Batch 交付同样必须保全独立 SAS log
 viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
-  --artifact-dir ./artifacts/tlf-001 --log-file output/program.log \
+  --artifact-dir ./artifacts/tlf-001 \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 

@@ -31,6 +31,8 @@ const (
 	evidencePartial      = "partial"
 	evidenceEmpty        = "empty"
 	evidenceMissing      = "missing"
+	evidenceReference    = "reference"
+	evidenceAmbiguous    = "ambiguous"
 	evidenceNotRequested = "not_requested"
 )
 
@@ -113,7 +115,8 @@ func classifyComputeStatus(state string, diagnostics []sasDiagnostic, logEvidenc
 		switch {
 		case hasError > 0:
 			return statusFailed
-		case logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial:
+		case logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial ||
+			logEvidence.Status == evidenceReference || logEvidence.Status == evidenceAmbiguous:
 			return statusUnknown
 		case logEvidence.Status == evidenceEmpty:
 			return statusUnknown
@@ -269,7 +272,8 @@ func evaluateQC(policy string, diagnostics []sasDiagnostic, logEvidence evidence
 		summary.Status = qcFailed
 		summary.Messages = append(summary.Messages, fmt.Sprintf("SAS log contains %d WARNING diagnostic(s); warnings are not permitted by the selected QC policy", warnings))
 	}
-	if logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial || logEvidence.Status == evidenceEmpty {
+	if logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial ||
+		logEvidence.Status == evidenceEmpty || logEvidence.Status == evidenceReference || logEvidence.Status == evidenceAmbiguous {
 		summary.Status = qcFailed
 		summary.Messages = append(summary.Messages, "SAS log evidence is "+logEvidence.Status+"; QC cannot pass on incomplete evidence")
 	} else if policy == qcPolicyStrict && logEvidence.Status != evidenceComplete {

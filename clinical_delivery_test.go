@@ -741,6 +741,10 @@ func TestPlanRecoveryUsesRecordedRunPathAndNewMountWithoutResubmitting(t *testin
 				return
 			}
 			_, _ = fmt.Fprintf(w, `{"id":%q,"state":"completed","jobConditionCode":0}`, jobID)
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/files/"):
+			// A no-mount recovery may probe the read-only Compute file channel;
+			// this mock deployment does not expose it.
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotImplemented)
@@ -899,6 +903,8 @@ func TestBatchRunCheckpointIDsAndFormalMissingLogKeepsFileSet(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
 			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","state":"completed","returnCode":0}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files":
+			_, _ = w.Write([]byte(`{"count":0,"items":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/output/tlf.rtf":
 			w.Header().Set("Content-Type", "application/octet-stream")
 			_, _ = w.Write([]byte("{\\rtf1\\ansi synthetic TLF}"))
@@ -1376,7 +1382,7 @@ func TestBatchRecoveryFromRunRecordIsReadOnlyAndCollectsLogAndFiles(t *testing.T
 	artifactDir := filepath.Join(t.TempDir(), "batch")
 	stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"run", "--file", writeTempSAS(t), "--context-id", "ctx-1", "--poll-interval", "10ms",
-		"--artifact-dir", artifactDir, "--log-file", "output/program.log",
+		"--artifact-dir", artifactDir,
 		"--expect-file", "output/ae.rtf")
 	if err != nil {
 		t.Fatalf("batch run error = %v; stdout=%s", err, stdout)

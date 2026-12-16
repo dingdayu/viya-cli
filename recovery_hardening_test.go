@@ -1083,7 +1083,7 @@ raw:
 		want string
 	}{
 		{"nested-alias-outputs", []string{"--expect-nas", "shared:tfl/out/a.pdf", "--expect-nas", "tfl:out/a.pdf"}, "duplicate path"},
-		{"log-collides-output", []string{"--expect-nas", "tfl:out/a.pdf", "--log-nas", "tfl:out/a.pdf"}, "conflict"},
+		{"log-collides-output", []string{"--expect-nas", "tfl:out/a.pdf", "--rem-log-path", "/pubdata/demo/tfl/out/a.pdf"}, "conflict"},
 		{"local-mount-alias", []string{"--expect-nas", "a:out/a.pdf", "--expect-nas", "b:out/a.pdf"}, "local path"},
 		{"declared-overwrites-raw", []string{"--expect-nas", "shared:raw/visits.csv"}, "conflict"},
 		{"prefix-conflict", []string{"--expect-nas", "shared:out", "--expect-nas", "shared:out/a.pdf"}, "prefix"},

@@ -26,7 +26,15 @@
   entry points, not proof of original-environment binding.
 - Do not delete a Batch file set while a job may still use it, while formal
   delivery lacks a verified job/file-set association, or while expected files
-  or the declared independent SAS log have not been collected.
+  or a byte-verified independent SAS log have not been collected. Missing or
+  ambiguous log discovery fails formal delivery and keeps the file set.
+- `batch collect --log-file` only selects an existing file-set member; it never
+  writes or submits. A bare `--rem-log-path` is relative to the remote output
+  directory and does not promise file-set inclusion; an absolute Pod path is
+  reference-only unless a mapped/verified channel exists.
+- Keep locally submitted code/hash, derived Pod path, and actual Pod-read source
+  separate. A mapped path or preflight `fileexist` check is not byte
+  verification; never inject client paths or override `_SASPROGRAMFILE`.
 - CLI-managed plan outputs are isolated by run ID; never claim an old or fixed
   same-name file as this run's deliverable without a verified provenance rule.
 

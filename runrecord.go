@@ -53,18 +53,34 @@ type runEnvironment struct {
 	Backend     string `json:"backend,omitempty"`
 }
 
+type runSourceProgram struct {
+	Kind                string `json:"kind,omitempty"`
+	LocalFile           string `json:"localFile,omitempty"`
+	LocalFileSHA256     string `json:"localFileSha256,omitempty"`
+	SubmittedCodeSHA256 string `json:"submittedCodeSha256,omitempty"`
+	DerivedPodPath      string `json:"derivedPodPath,omitempty"`
+	DerivedPodDir       string `json:"derivedPodDir,omitempty"`
+	DerivedPodStatus    string `json:"derivedPodStatus,omitempty"`
+	DerivedPodError     string `json:"derivedPodError,omitempty"`
+	ActualPodReadSource string `json:"actualPodReadSource,omitempty"`
+	ActualPodReadPath   string `json:"actualPodReadPath,omitempty"`
+	HashSource          string `json:"hashSource,omitempty"`
+	PodSourceVerified   bool   `json:"podSourceVerified,omitempty"`
+}
+
 type runSource struct {
-	Operation      string `json:"operation,omitempty"`
-	PlanPath       string `json:"planPath,omitempty"`
-	PlanSHA256     string `json:"planSha256,omitempty"`
-	ProjectPath    string `json:"projectPath,omitempty"`
-	ProjectSHA256  string `json:"projectSha256,omitempty"`
-	ProgramFile    string `json:"programFile,omitempty"`
-	ProgramServer  string `json:"programServerPath,omitempty"`
-	ProgramSHA256  string `json:"programSha256,omitempty"`
-	CodeSHA256     string `json:"codeSha256,omitempty"`
-	RequestID      string `json:"requestId,omitempty"`
-	RequestVersion int    `json:"requestVersion,omitempty"`
+	Operation      string           `json:"operation,omitempty"`
+	PlanPath       string           `json:"planPath,omitempty"`
+	PlanSHA256     string           `json:"planSha256,omitempty"`
+	ProjectPath    string           `json:"projectPath,omitempty"`
+	ProjectSHA256  string           `json:"projectSha256,omitempty"`
+	ProgramFile    string           `json:"programFile,omitempty"`
+	ProgramServer  string           `json:"programServerPath,omitempty"`
+	ProgramSHA256  string           `json:"programSha256,omitempty"`
+	CodeSHA256     string           `json:"codeSha256,omitempty"`
+	RequestID      string           `json:"requestId,omitempty"`
+	RequestVersion int              `json:"requestVersion,omitempty"`
+	ProgramSource  runSourceProgram `json:"programSource,omitempty"`
 }
 
 type runRecordIDs struct {
@@ -98,26 +114,28 @@ type runRecordOutput struct {
 	ObservedSHA256 string `json:"observedSha256,omitempty"`
 	OriginalSHA256 string `json:"originalSha256,omitempty"`
 	HashCheck      string `json:"hashCheck,omitempty"`
+	RecoveredPath  string `json:"recoveredPath,omitempty"`
 }
 
 type runRecordTask struct {
-	ID                string            `json:"id"`
-	SessionID         string            `json:"sessionId,omitempty"`
-	JobID             string            `json:"jobId,omitempty"`
-	State             string            `json:"state,omitempty"`
-	Status            string            `json:"status,omitempty"`
-	SubmissionStatus  string            `json:"submissionStatus,omitempty"`
-	Execution         string            `json:"executionStatus,omitempty"`
-	LogGate           string            `json:"logGateStatus,omitempty"`
-	Artifacts         string            `json:"artifactStatus,omitempty"`
-	ErrorCode         string            `json:"errorCode,omitempty"`
-	Error             string            `json:"error,omitempty"`
-	Outputs           []runRecordOutput `json:"outputs,omitempty"`
-	SubmittedAt       string            `json:"submittedAt,omitempty"`
-	QCPolicy          string            `json:"qcPolicy,omitempty"`
-	JobConditionKnown bool              `json:"jobConditionKnown,omitempty"`
-	JobConditionCode  int               `json:"jobConditionCode,omitempty"`
-	SYSCC             *int              `json:"syscc,omitempty"`
+	ID                string             `json:"id"`
+	SessionID         string             `json:"sessionId,omitempty"`
+	JobID             string             `json:"jobId,omitempty"`
+	State             string             `json:"state,omitempty"`
+	Status            string             `json:"status,omitempty"`
+	SubmissionStatus  string             `json:"submissionStatus,omitempty"`
+	Execution         string             `json:"executionStatus,omitempty"`
+	LogGate           string             `json:"logGateStatus,omitempty"`
+	Artifacts         string             `json:"artifactStatus,omitempty"`
+	ErrorCode         string             `json:"errorCode,omitempty"`
+	Error             string             `json:"error,omitempty"`
+	Outputs           []runRecordOutput  `json:"outputs,omitempty"`
+	SubmittedAt       string             `json:"submittedAt,omitempty"`
+	QCPolicy          string             `json:"qcPolicy,omitempty"`
+	JobConditionKnown bool               `json:"jobConditionKnown,omitempty"`
+	JobConditionCode  int                `json:"jobConditionCode,omitempty"`
+	SYSCC             *int               `json:"syscc,omitempty"`
+	Source            *programSourceInfo `json:"source,omitempty"`
 }
 
 // runRecord is the durable, non-secret local operational record written before

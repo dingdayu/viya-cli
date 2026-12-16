@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -18,8 +19,23 @@ func ServerPathKey(serverPath string) string {
 
 // LocalPathKey returns a conservative comparison key for a client-side path.
 // It canonicalizes an existing symlink prefix so two mount aliases that resolve
-// to the same directory are recognized as the same local target.
+// to the same directory are recognized as the same local target, and normalizes
+// POSIX, Windows drive, and UNC path styles by path segment so synthetic
+// cross-platform mounts compare consistently.
 func LocalPathKey(localPath string) string {
+	if parts, err := parseClientPath(localPath); err == nil && parts.absolute() {
+		osPath := parts.style == clientPathPOSIX || (runtime.GOOS == "windows" && parts.windows())
+		if osPath {
+			if absolute, absErr := filepath.Abs(filepath.FromSlash(strings.ReplaceAll(strings.TrimSpace(localPath), `\`, "/"))); absErr == nil {
+				if resolved, evalErr := resolveExistingPrefix(absolute); evalErr == nil {
+					if resolvedParts, parseErr := parseClientPath(resolved); parseErr == nil && resolvedParts.absolute() {
+						parts = resolvedParts
+					}
+				}
+			}
+		}
+		return clientPathKey(parts)
+	}
 	absolute, err := filepath.Abs(localPath)
 	if err != nil {
 		absolute = filepath.Clean(localPath)

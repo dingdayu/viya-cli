@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dingdayu/go-viya"
+	"github.com/dingdayu/viya-cli/internal/project"
 )
 
 func runCASCommand(ioStreams cliIO, opts *casOptions, call func(context.Context, *viya.Client) (any, error)) error {
@@ -67,14 +68,40 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 	if err != nil {
 		return failRun(ioStreams, cfg.Output, result, "usage", "usage.invalid_qc_policy", err)
 	}
+	mountList, err := parseStorageMounts(opts.mounts)
+	if err != nil {
+		return failRun(ioStreams, cfg.Output, result, "usage", "usage.invalid_input", err)
+	}
+	mountSet := project.NewMountSet(mountList)
+	for _, issue := range mountSet.Issues() {
+		if issue.Severity == "error" {
+			return failRun(ioStreams, cfg.Output, result, "preflight", "preflight.failed", fmt.Errorf("%s", issue.Message))
+		}
+	}
+	var manifest *project.Manifest
+	if strings.TrimSpace(opts.projectFile) != "" {
+		loaded, issues, loadErr := project.Load(opts.projectFile)
+		if loadErr != nil {
+			return failRun(ioStreams, cfg.Output, result, "preflight", "preflight.failed", loadErr)
+		}
+		if project.HasErrors(issues) {
+			return failRun(ioStreams, cfg.Output, result, "preflight", "preflight.failed", fmt.Errorf("project manifest is invalid: %s", projectIssueSummary(issues)))
+		}
+		manifest = &loaded
+	}
 
-	sasCode, err := readCode(opts.code, opts.file, ioStreams.stdin)
+	rawCode, err := readCode(opts.code, opts.file, ioStreams.stdin)
 	if err != nil {
 		return failRun(ioStreams, cfg.Output, result, "usage", "usage.read_input", err)
 	}
-	if strings.TrimSpace(sasCode) == "" {
+	if strings.TrimSpace(rawCode) == "" {
 		return failRun(ioStreams, cfg.Output, result, "usage", "usage.empty_input", fmt.Errorf("SAS code is empty"))
 	}
+	programSource, err := newProgramSource(opts.code, opts.file, rawCode, rawCode, manifest, mountSet)
+	if err != nil {
+		return failRun(ioStreams, cfg.Output, result, "preflight", "preflight.failed", err)
+	}
+	setProgramActualPodRead(&programSource, "compute-job-code", "")
 
 	// Preflight the artifact directory before any remote call so a bad path
 	// cannot leave a job running without a place to record evidence.
@@ -93,6 +120,35 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 		runID = newRunID()
 		result.RunID = runID
 	}
+	sasCode := rawCode
+	var computeVariables map[string]any
+	bindingValues := map[string]string{}
+	if manifest != nil {
+		values, bindErr := programBindingValues(manifest, mountSet, runID, programSource)
+		if bindErr != nil {
+			return failRun(ioStreams, cfg.Output, result, "preflight", "preflight.failed", bindErr)
+		}
+		bindingValues = values
+	}
+	preamble, preambleErr := buildSASBindingPreamble(bindingValues, standardViyaBindingNames())
+	if preambleErr != nil {
+		return failRun(ioStreams, cfg.Output, result, "preflight", "preflight.failed", preambleErr)
+	}
+	if preamble != "" {
+		sasCode = preamble + "\n" + rawCode
+	}
+	if manifest != nil {
+		computeVariables = map[string]any{}
+		for _, name := range standardViyaBindingNames() {
+			computeVariables[name] = bindingValues[name]
+		}
+		for name, value := range bindingValues {
+			computeVariables[name] = value
+		}
+	}
+	// Record the hash of the exact code payload sent as Compute code lines.
+	programSource.SubmittedCodeSHA256 = sha256Hex(strings.Join(splitCodeLines(sasCode), "\n"))
+	result.Source = &programSource
 	stateDir := ""
 	if artifact != nil {
 		stateDir = artifact.Dir
@@ -119,8 +175,10 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 		record.Source = runSource{
 			Operation:     "run",
 			ProgramFile:   opts.file,
+			ProgramServer: programSource.DerivedPodPath,
 			CodeSHA256:    sha256Hex(sasCode),
 			ProgramSHA256: sha256Hex(sasCode),
+			ProgramSource: programSourceRecordFields(programSource),
 		}
 		record.ArtifactDir = stateDir
 	})
@@ -270,8 +328,9 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 		return recordFailure("record", "record.failed", err, fmt.Sprintf("session %s kept because the pre-submit record could not be persisted; no job was submitted", result.SessionID))
 	}
 	job, err := client.CreateComputeJob(runCtx, sessionID, viya.CreateComputeJobRequest{
-		Code:    splitCodeLines(sasCode),
-		Version: 3,
+		Code:      splitCodeLines(sasCode),
+		Variables: computeVariables,
+		Version:   3,
 	})
 	submissionLost := func(code string, submitStatus string, submitErr error) error {
 		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceMissing), Listing: newEvidencePart(evidenceNotRequested)}

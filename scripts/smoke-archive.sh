@@ -28,6 +28,11 @@ jq -e '.["$defs"].run and .["$defs"].computePlanRun and .["$defs"].batchRun and 
 ./viya-cli project check --file "$root/examples/project.yaml" -o json | jq -e '.ok and (.raw[0].discovery.status == "uncheckable")'
 ./viya-cli recover --help | grep -F "collect existing Compute"
 ./viya-cli batch collect --help | grep -F "download-only"
+./viya-cli batch run --help | grep -F -- "--rem-log-path"
+if ./viya-cli batch run --help | grep -q -- "--log-nas"; then
+  echo 'legacy --log-nas must stay hidden' >&2
+  exit 1
+fi
 ./viya-cli va --help | grep -F "SAS Visual Analytics reports"
 ./viya-cli skills list
 ./viya-cli skills install --project

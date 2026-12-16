@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- Converge Batch logging: `batch run` with no log flags discovers Batch's
+  naturally produced independent SAS log from verified job/file-set metadata
+  (`logFile` or a unique `.log` member) and preserves it; ambiguous/missing logs
+  fail formal delivery and keep the file set. Add `logDiscovery` status/channel/
+  byte-verification fields. `batch collect --log-file` now only selects an
+  existing file-set log.
+- Replace the run-side log override with Batch v2 native `--rem-log-path`
+  (absolute Pod path or bare filename relative to the remote output directory;
+  bare names do not promise file-set inclusion). An absolute `/pubdata/...`
+  log path needs no project mount to submit; collection uses a mapped project
+  storage or verified channel and otherwise records reference-only. Add
+  `--batch-adapter auto|rest-v1|rest-v2`; v1 requests never carry non-empty v2
+  fields and `--list-file`/`--output-dir` select v2. Remove the public NAS log option
+  from run/collect surfaces; hidden legacy flags reject new use while historical
+  run records with NAS log references still recover read-only.
+- Add segment-based client/Pod path resolution shared by `run`, `compute plan`,
+  and `batch` (Windows drive, UNC, Linux NFS; spaces, `+`, non-ASCII, nested
+  roots, boundaries, links, conflicts, no guessed `/pubdata`). Bind per-run
+  SAS-side `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR` plus project/input/output
+  bindings with stale-value resets on reused sessions; never override
+  `_SASPROGRAMFILE` or inject client paths/autoexec. Source records separate
+  local submitted code/hash, derived Pod path, and actual Pod-read source or
+  file-set member.
+- Integrate the candidate `go-viya` protocol helpers when linked through a
+  temporary `go.work` (no committed replace, repository still pins `v1.1.0`):
+  strict versioned Batch request media types and typed receipts, bounded
+  media-type-aware Job Execution log reads, and a read-only Compute file channel
+  for no-mount declared-output verification/recovery with scope, size, media
+  type, completeness, format, and SHA-256 checks.
+- Add cross-platform path, Batch logging/flag/v2/legacy-recovery, source/hash
+  separation, reused-session refresh, and candidate Compute-channel tests; sync
+  `result.schema.json` (`reference`/`ambiguous` evidence, `source`,
+  `logDiscovery`), bilingual READMEs, embedded Skill references, and `llms.txt`.
+
 - Replace `workflow` with the versioned `compute plan` DAG
   (`kind: compute-plan`, `version: 1`): explicit `id`/`needs`, named inputs,
   isolated sessions by default, ordered shared session groups, offline `check`,
@@ -20,9 +54,9 @@
 - Add a synthetic `prepare -> {table, listing} -> qc` diamond, a no-mount
   reference variant, project/plan schemas, and synthetic SAP/shell/raw/macro
   samples.
-- Batch `--log-file` preserves the independent SAS log from the file set as
-  `log.txt` (STDOUT/STDERR are not a substitute); `batch collect --job` verifies
-  the job's `fileSetId` and records `sourceVerification`.
+- Batch preserves the independent SAS log from the file set as `log.txt`
+  (STDOUT/STDERR are not a substitute); `batch collect --job` verifies the job's
+  `fileSetId` and records `sourceVerification`.
 - Check path conflicts after project/mount resolution on actual SAS-side paths
   and recognized local mount aliases (multiple readers allowed; writers,
   overwrites, case/separator aliases, nested roots, and file/directory prefixes
@@ -41,7 +75,8 @@
   `recover --run-record` with original environment/project/backend verification
   and optional new local NAS mapping. Formal Batch delivery requires verified
   job/file-set association, expected files, and independent SAS log; add
-  `--download-only`, `--project`/`--mount`, `--expect-nas`, and `--log-nas`.
+  `--download-only`, `--project`/`--mount`, `--expect-nas`, and explicit NAS
+  log destinations in historical records.
 - Add `result.schema.json` versioned result contracts with actual-output tests,
   parseable JSON failure objects, row-free project CSV/XLSX discovery separate
   from path resolution, and a synthetic study using actual snapshots/expected

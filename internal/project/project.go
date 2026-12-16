@@ -415,11 +415,12 @@ func NewMountSet(mounts []Mount) MountSet {
 			set.issues = append(set.issues, Issue{Severity: "warning", Field: "mount", Message: "ignoring mount with an empty storage name or local root"})
 			continue
 		}
-		if !filepath.IsAbs(root) {
+		cleanedRoot, rootErr := cleanClientPathString(root)
+		if rootErr != nil {
 			set.issues = append(set.issues, Issue{Severity: "error", Field: "mount." + name, Message: fmt.Sprintf("local root %q must be an absolute path", root)})
 			continue
 		}
-		if existing, exists := set.mounts[name]; exists && !sameLocalPath(existing.LocalRoot, root) {
+		if existing, exists := set.mounts[name]; exists && !sameLocalPath(existing.LocalRoot, cleanedRoot) {
 			set.issues = append(set.issues, Issue{Severity: "error", Field: "mount." + name, Message: fmt.Sprintf("storage %q is mapped to both %s and %s", name, existing.LocalRoot, root)})
 			delete(set.mounts, name)
 			set.conflicted[name] = struct{}{}
@@ -428,7 +429,7 @@ func NewMountSet(mounts []Mount) MountSet {
 		if _, conflicted := set.conflicted[name]; conflicted {
 			continue
 		}
-		set.mounts[name] = Mount{Storage: name, LocalRoot: filepath.Clean(root)}
+		set.mounts[name] = Mount{Storage: name, LocalRoot: cleanedRoot}
 	}
 	return set
 }
@@ -444,6 +445,9 @@ func (s MountSet) Lookup(storage string) (string, bool) {
 }
 
 func sameLocalPath(a, b string) bool {
+	if clientPathsEqual(a, b) {
+		return true
+	}
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 	}
@@ -537,45 +541,40 @@ func (m Manifest) ResolveServerPath(storageName, serverPath string, mounts Mount
 }
 
 // localPathWithin joins a validated relative slash path to a local root and
-// rejects results outside that root.
+// rejects results outside that root. Client path style is preserved for POSIX,
+// Windows drive, and UNC roots independent of the runtime OS.
 func localPathWithin(root, rel string) (string, error) {
-	rootAbs, err := filepath.Abs(root)
+	rootClean, err := cleanClientPathString(root)
 	if err != nil {
 		return "", fmt.Errorf("resolve mount root %s: %w", root, err)
 	}
-	target := filepath.Join(rootAbs, filepath.FromSlash(rel))
-	targetAbs, err := filepath.Abs(target)
+	target, err := JoinClientPath(rootClean, rel)
 	if err != nil {
 		return "", err
 	}
-	relative, err := filepath.Rel(rootAbs, targetAbs)
-	if err != nil {
-		return "", err
+	if _, ok, withinErr := ClientPathWithin(rootClean, target); withinErr != nil || !ok {
+		if withinErr != nil {
+			return "", withinErr
+		}
+		return "", fmt.Errorf("path %q escapes mounted root %s", rel, rootClean)
 	}
-	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q escapes mounted root %s", rel, rootAbs)
-	}
-	return targetAbs, nil
+	return target, nil
 }
 
 // verifySymlinkWithin resolves a symlink and rejects a target outside the
 // mounted root. A link inside the root that points outside could otherwise
 // make a mount look larger than it is.
 func verifySymlinkWithin(root, local string) error {
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return err
-	}
 	evaluated, err := filepath.EvalSymlinks(local)
 	if err != nil {
 		return fmt.Errorf("resolve symlink %s: %w", local, err)
 	}
-	relative, err := filepath.Rel(rootAbs, evaluated)
-	if err != nil {
-		return err
+	_, ok, withinErr := ClientPathWithin(root, evaluated)
+	if withinErr != nil {
+		return withinErr
 	}
-	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("symlink %s resolves outside the mounted root %s", local, rootAbs)
+	if !ok {
+		return fmt.Errorf("symlink %s resolves outside the mounted root %s", local, root)
 	}
 	return nil
 }

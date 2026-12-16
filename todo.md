@@ -70,19 +70,38 @@ mocks belong in this repository.
   HTML/JSON Job Execution log conservative rejection with documented limitation,
   and SAS `qc.sas` independent raw-denominator/cell comparisons.
 
+- Batch logging convergence: default independent SAS log discovery from
+  verified job/file-set metadata (`logFile` or unique `.log`), missing/ambiguous
+  formal-delivery failure with kept file set, `--rem-log-path` Batch v2 native
+  absolute/bare semantics with mapped/reference-only collection, v1/v2 adapter
+  separation, hidden/rejected legacy NAS log flag plus read-only historical
+  recovery, and `batch collect --log-file` selection-only behavior.
+- Shared segment-based client/Pod path resolution (Windows drive/UNC, Linux NFS,
+  nested roots, boundaries, links, spaces/`+`/non-ASCII, conflicts, no mount)
+  with per-run SAS-side program path/dir bindings, stale-binding resets on
+  reused sessions, and separated local-code/derived-Pod/actual-Pod-read source
+  records.
+- Candidate SDK protocol integration via temporary `go.work` (strict Batch v1/v2
+  media types and typed receipts, bounded Job Execution logs, read-only Compute
+  file channel for no-mount declared-output verification/recovery) while keeping
+  the committed `go-viya v1.1.0` pin and no local replace.
+
 ## Remaining
 
 - Target-environment verification for the matrix in `README.md` (official cache
   layout, Compute/Job Execution media types, real in-pod existence probe,
   Windows SMB vs Linux NFS same snapshot and cross-client run-ID isolation,
-  Batch REST v1 `logFile`/`listFile`/`outputDir` placement/permissions/lockdown,
-  `getGeneratedCode`, Visual Analytics operations and async PDF, OpenCode
-  discovery, and persisted-record recovery against retained remote IDs).
+  Batch REST v1/v2 native `logFile`/`listFile`/`outputDir` placement,
+  permissions/lockdown, default file-set log discovery, mapped Pod log
+  collection, no-mount Compute file-channel behavior, `getGeneratedCode`,
+  Visual Analytics operations and async PDF, OpenCode discovery, and
+  persisted-record recovery against retained remote IDs).
 - Real Batch and Compute mixed-storage handoff: upload program, read raw data
   from NAS, write TFL to NAS, keep the SAS log in the file set. The CLI supports
-  declaring/collecting `logFile` when the target Batch exposes it in the file
-  set, but the actual placement and NAS/Batch handoff still require deployment
-  acceptance; Batch execution remains separate from compute plans.
+  discovering/collecting the independent SAS log from verified job/file-set
+  metadata and mapping `--rem-log-path` Pod paths, but the actual placement and
+  NAS/Batch handoff still require deployment acceptance; Batch execution remains
+  separate from compute plans.
 - Real SAS execution of the synthetic ODS programs and comparison of the same
   synthetic task with official `sas-viya` (error localization, no-resubmit
   recovery, traceable TFL evidence). Local mock/Go checks cover only CLI

@@ -25,7 +25,7 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
 			_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
-			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","state":"completed","returnCode":0}`))
+			_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","logFile":"program.log","state":"completed","returnCode":0}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs/job-1/output":
 			_, _ = w.Write([]byte(`{"output":["done"],"errors":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/output/tlf.rtf":
@@ -47,7 +47,7 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 	artifactDir := filepath.Join(t.TempDir(), "run-1")
 	stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"run", "--file", writeTempSAS(t), "--context-id", "ctx-1", "--poll-interval", "10ms",
-		"--artifact-dir", artifactDir, "--expect-file", "output/tlf.rtf", "--log-file", "program.log")
+		"--artifact-dir", artifactDir, "--expect-file", "output/tlf.rtf")
 	if err != nil {
 		t.Fatalf("batch run error = %v; stdout=%s", err, stdout)
 	}
@@ -103,6 +103,8 @@ func TestBatchMissingExpectedFileKeepsFileSetAndSeparatesExecution(t *testing.T)
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/missing.pdf":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"not found"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files":
+			_, _ = w.Write([]byte(`{"count":0,"items":[]}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/batch/fileSets/fs-1":
 			deleted = true
 			w.WriteHeader(http.StatusNoContent)

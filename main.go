@@ -22,38 +22,39 @@ func (p staticTokenProvider) Token(context.Context) (string, error) {
 }
 
 type runResult struct {
-	SchemaVersion     int             `json:"schemaVersion"`
-	OK                bool            `json:"ok"`
-	Accepted          bool            `json:"accepted,omitempty"`
-	RunID             string          `json:"runId,omitempty"`
-	RunRecord         string          `json:"runRecord,omitempty"`
-	SubmissionStatus  string          `json:"submissionStatus,omitempty"`
-	SessionKept       bool            `json:"sessionKept,omitempty"`
-	SessionDeleted    bool            `json:"sessionDeleted,omitempty"`
-	SessionCleanup    string          `json:"sessionCleanup,omitempty"`
-	ContextID         string          `json:"contextId,omitempty"`
-	ContextName       string          `json:"contextName,omitempty"`
-	ContextSource     string          `json:"contextSource,omitempty"`
-	SessionID         string          `json:"sessionId,omitempty"`
-	SessionReused     bool            `json:"sessionReused,omitempty"`
-	JobID             string          `json:"jobId,omitempty"`
-	State             string          `json:"state,omitempty"`
-	Status            string          `json:"status,omitempty"`
-	JobConditionCode  int             `json:"jobConditionCode"`
-	JobConditionKnown bool            `json:"jobConditionKnown"`
-	SYSCC             *int            `json:"syscc,omitempty"`
-	Log               string          `json:"log,omitempty"`
-	Listing           string          `json:"listing,omitempty"`
-	Diagnostics       []sasDiagnostic `json:"diagnostics,omitempty"`
-	QC                qcSummary       `json:"qc"`
-	Evidence          evidenceBundle  `json:"evidence"`
-	ArtifactDir       string          `json:"artifactDir,omitempty"`
-	ArtifactError     string          `json:"artifactError,omitempty"`
-	ErrorCode         string          `json:"errorCode,omitempty"`
-	Phase             string          `json:"phase,omitempty"`
-	Resume            *resumeInfo     `json:"resume,omitempty"`
-	Warnings          []string        `json:"warnings,omitempty"`
-	Error             string          `json:"error,omitempty"`
+	SchemaVersion     int                `json:"schemaVersion"`
+	OK                bool               `json:"ok"`
+	Accepted          bool               `json:"accepted,omitempty"`
+	RunID             string             `json:"runId,omitempty"`
+	RunRecord         string             `json:"runRecord,omitempty"`
+	SubmissionStatus  string             `json:"submissionStatus,omitempty"`
+	SessionKept       bool               `json:"sessionKept,omitempty"`
+	SessionDeleted    bool               `json:"sessionDeleted,omitempty"`
+	SessionCleanup    string             `json:"sessionCleanup,omitempty"`
+	ContextID         string             `json:"contextId,omitempty"`
+	ContextName       string             `json:"contextName,omitempty"`
+	ContextSource     string             `json:"contextSource,omitempty"`
+	SessionID         string             `json:"sessionId,omitempty"`
+	SessionReused     bool               `json:"sessionReused,omitempty"`
+	JobID             string             `json:"jobId,omitempty"`
+	State             string             `json:"state,omitempty"`
+	Status            string             `json:"status,omitempty"`
+	JobConditionCode  int                `json:"jobConditionCode"`
+	JobConditionKnown bool               `json:"jobConditionKnown"`
+	SYSCC             *int               `json:"syscc,omitempty"`
+	Log               string             `json:"log,omitempty"`
+	Listing           string             `json:"listing,omitempty"`
+	Diagnostics       []sasDiagnostic    `json:"diagnostics,omitempty"`
+	QC                qcSummary          `json:"qc"`
+	Evidence          evidenceBundle     `json:"evidence"`
+	ArtifactDir       string             `json:"artifactDir,omitempty"`
+	ArtifactError     string             `json:"artifactError,omitempty"`
+	Source            *programSourceInfo `json:"source,omitempty"`
+	ErrorCode         string             `json:"errorCode,omitempty"`
+	Phase             string             `json:"phase,omitempty"`
+	Resume            *resumeInfo        `json:"resume,omitempty"`
+	Warnings          []string           `json:"warnings,omitempty"`
+	Error             string             `json:"error,omitempty"`
 }
 
 type casResult struct {
@@ -78,6 +79,8 @@ type runOptions struct {
 	code          string
 	file          string
 	artifactDir   string
+	projectFile   string
+	mounts        []string
 	includeNotes  bool
 	failOnWarning bool
 	qcPolicy      string

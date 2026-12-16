@@ -23,40 +23,46 @@ type batchOptions struct {
 }
 
 type batchRunResult struct {
-	SchemaVersion      int               `json:"schemaVersion"`
-	OK                 bool              `json:"ok"`
-	Accepted           bool              `json:"accepted,omitempty"`
-	SubmissionStatus   string            `json:"submissionStatus,omitempty"`
-	DeliveryKind       string            `json:"deliveryKind,omitempty"`
-	FormalDelivery     bool              `json:"formalDelivery,omitempty"`
-	SourceVerification string            `json:"sourceVerification,omitempty"`
-	JobID              string            `json:"jobId,omitempty"`
-	Name               string            `json:"name,omitempty"`
-	State              string            `json:"state,omitempty"`
-	Status             string            `json:"status,omitempty"`
-	ReturnCode         int               `json:"returnCode"`
-	ReturnCodeKnown    bool              `json:"returnCodeKnown"`
-	ContextID          string            `json:"contextId,omitempty"`
-	ContextName        string            `json:"contextName,omitempty"`
-	FileSetID          string            `json:"fileSetId,omitempty"`
-	FileSetKept        bool              `json:"fileSetKept,omitempty"`
-	Cleanup            string            `json:"cleanup,omitempty"`
-	RunID              string            `json:"runId,omitempty"`
-	RunRecord          string            `json:"runRecord,omitempty"`
-	ArtifactDir        string            `json:"artifactDir,omitempty"`
-	ArtifactError      string            `json:"artifactError,omitempty"`
-	Deliverables       deliverableBundle `json:"deliverables"`
-	LogFile            string            `json:"logFile,omitempty"`
-	Log                *deliverableFile  `json:"log,omitempty"`
-	Evidence           evidenceBundle    `json:"evidence"`
-	Program            string            `json:"program,omitempty"`
-	Output             []string          `json:"output,omitempty"`
-	Errors             []string          `json:"errors,omitempty"`
-	QC                 qcSummary         `json:"qc"`
-	ErrorCode          string            `json:"errorCode,omitempty"`
-	Phase              string            `json:"phase,omitempty"`
-	Warnings           []string          `json:"warnings,omitempty"`
-	Error              string            `json:"error,omitempty"`
+	SchemaVersion       int                `json:"schemaVersion"`
+	OK                  bool               `json:"ok"`
+	Accepted            bool               `json:"accepted,omitempty"`
+	SubmissionStatus    string             `json:"submissionStatus,omitempty"`
+	DeliveryKind        string             `json:"deliveryKind,omitempty"`
+	FormalDelivery      bool               `json:"formalDelivery,omitempty"`
+	SourceVerification  string             `json:"sourceVerification,omitempty"`
+	JobID               string             `json:"jobId,omitempty"`
+	Name                string             `json:"name,omitempty"`
+	State               string             `json:"state,omitempty"`
+	Status              string             `json:"status,omitempty"`
+	ReturnCode          int                `json:"returnCode"`
+	ReturnCodeKnown     bool               `json:"returnCodeKnown"`
+	ContextID           string             `json:"contextId,omitempty"`
+	ContextName         string             `json:"contextName,omitempty"`
+	FileSetID           string             `json:"fileSetId,omitempty"`
+	FileSetKept         bool               `json:"fileSetKept,omitempty"`
+	Cleanup             string             `json:"cleanup,omitempty"`
+	RunID               string             `json:"runId,omitempty"`
+	RunRecord           string             `json:"runRecord,omitempty"`
+	ArtifactDir         string             `json:"artifactDir,omitempty"`
+	ArtifactError       string             `json:"artifactError,omitempty"`
+	Deliverables        deliverableBundle  `json:"deliverables"`
+	LogFile             string             `json:"logFile,omitempty"`
+	RemLogPath          string             `json:"remLogPath,omitempty"`
+	Log                 *deliverableFile   `json:"log,omitempty"`
+	LogDiscovery        *batchLogDiscovery `json:"logDiscovery,omitempty"`
+	Evidence            evidenceBundle     `json:"evidence"`
+	Program             string             `json:"program,omitempty"`
+	ProgramName         string             `json:"programName,omitempty"`
+	Source              *programSourceInfo `json:"source,omitempty"`
+	BatchAdapter        string             `json:"batchAdapter,omitempty"`
+	BatchRequestVersion int                `json:"batchRequestVersion,omitempty"`
+	Output              []string           `json:"output,omitempty"`
+	Errors              []string           `json:"errors,omitempty"`
+	QC                  qcSummary          `json:"qc"`
+	ErrorCode           string             `json:"errorCode,omitempty"`
+	Phase               string             `json:"phase,omitempty"`
+	Warnings            []string           `json:"warnings,omitempty"`
+	Error               string             `json:"error,omitempty"`
 }
 
 func newBatchCommand(ioStreams cliIO) *cobra.Command {
@@ -100,7 +106,7 @@ type batchRunOptions struct {
 	contextID     string
 	contextName   string
 	sasOptions    string
-	logFile       string
+	remLogPath    string
 	listFile      string
 	outputDir     string
 	keepFileSet   bool
@@ -145,44 +151,46 @@ after the job finishes unless --keep-file-set is set, and is always kept when
 	flags.StringVar(&runOpts.contextID, "context-id", "", "Batch context ID (default: VIYA_BATCH_CONTEXT_ID)")
 	flags.StringVar(&runOpts.contextName, "context-name", "", "Batch context name (default: VIYA_BATCH_CONTEXT_NAME)")
 	flags.StringVar(&runOpts.sasOptions, "sas-options", "", "SAS options string passed to the batch launcher")
-	flags.StringVar(&runOpts.logFile, "log-file", "", "Log file name written by the batch job")
-	flags.StringVar(&runOpts.listFile, "list-file", "", "Listing file name written by the batch job")
-	flags.StringVar(&runOpts.outputDir, "output-dir", "", "Output directory for batch job files")
+	flags.StringVar(&runOpts.remLogPath, "rem-log-path", "", "Batch v2 native SAS log write path in the Batch pod: an absolute /path, or a bare filename relative to the remote output directory (bare names do not promise the log appears in the file set)")
+	flags.StringVar(&runOpts.listFile, "list-file", "", "Batch v2 native listing write path in the Batch pod (absolute path or name relative to the remote output directory)")
+	flags.StringVar(&runOpts.outputDir, "output-dir", "", "Batch v2 native remote output directory in the Batch pod")
 	flags.BoolVar(&runOpts.keepFileSet, "keep-file-set", false, "Keep the batch file set after the run")
 	flags.BoolVar(&runOpts.includeOutput, "include-output", runOpts.includeOutput, "Collect STDOUT/STDERR after the job completes")
 	flags.BoolVar(&runOpts.wait, "wait", runOpts.wait, "Wait for the batch job to reach a terminal state")
 	flags.StringVar(&runOpts.artifactDir, "artifact-dir", "", "Create a new run directory for the program, output, expected files, result, and manifest")
 	flags.StringArrayVar(&runOpts.expectFiles, "expect-file", nil, "Expected output file name inside the Batch file set (repeatable)")
 	flags.StringArrayVar(&runOpts.expectNAS, "expect-nas", nil, "Expected NAS output as storage:relativePath (repeatable; requires --project and a mapped storage for byte verification)")
-	flags.StringVar(&runOpts.logNAS, "log-nas", "", "SAS log path on shared NAS as storage:relativePath (alternative to --log-file in the file set)")
-	flags.StringVar(&runOpts.projectFile, "project", "", "Project manifest used for context defaults and NAS path resolution")
+	flags.StringVar(&runOpts.logNAS, "log-nas", "", "Removed from new Batch runs; historical records remain recoverable read-only")
+	_ = flags.MarkHidden("log-nas")
+	flags.StringVar(&runOpts.projectFile, "project", "", "Project manifest used for context defaults, SAS-side path bindings, and NAS/mapped Pod path resolution")
 	flags.StringArrayVar(&runOpts.mounts, "mount", nil, "Map a logical storage to a local path (repeatable)")
-	flags.StringVar(&runOpts.programStore, "program-storage", "", "Storage name of an existing NAS program (explicit; unsupported by the verified SDK Batch v1 path)")
+	flags.StringVar(&runOpts.programStore, "program-storage", "", "Storage name of an existing NAS program (explicit; unsupported by the verified SDK Batch path)")
 	flags.StringVar(&runOpts.programPath, "program-path", "", "Relative NAS path of an existing program")
-	flags.StringVar(&runOpts.adapter, "batch-adapter", "rest-v1", "Explicit Batch request adapter; rest-v1 is the only verified adapter")
+	flags.StringVar(&runOpts.adapter, "batch-adapter", batchAdapterAuto, "Batch request adapter: auto (v1 unless v2 native fields are used), rest-v1, or rest-v2")
 	flags.DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Batch job polling interval")
 	return cmd
 }
 
 type batchCollectResult struct {
-	SchemaVersion      int               `json:"schemaVersion"`
-	OK                 bool              `json:"ok"`
-	SubmissionStatus   string            `json:"submissionStatus,omitempty"`
-	DeliveryKind       string            `json:"deliveryKind,omitempty"`
-	FormalDelivery     bool              `json:"formalDelivery,omitempty"`
-	JobID              string            `json:"jobId,omitempty"`
-	FileSetID          string            `json:"fileSetId"`
-	SourceVerification string            `json:"sourceVerification,omitempty"`
-	RunRecord          string            `json:"runRecord,omitempty"`
-	ArtifactDir        string            `json:"artifactDir,omitempty"`
-	Deliverables       deliverableBundle `json:"deliverables"`
-	LogFile            string            `json:"logFile,omitempty"`
-	Log                *deliverableFile  `json:"log,omitempty"`
-	Evidence           evidenceBundle    `json:"evidence"`
-	ErrorCode          string            `json:"errorCode,omitempty"`
-	Phase              string            `json:"phase,omitempty"`
-	Error              string            `json:"error,omitempty"`
-	Warnings           []string          `json:"warnings,omitempty"`
+	SchemaVersion      int                `json:"schemaVersion"`
+	OK                 bool               `json:"ok"`
+	SubmissionStatus   string             `json:"submissionStatus,omitempty"`
+	DeliveryKind       string             `json:"deliveryKind,omitempty"`
+	FormalDelivery     bool               `json:"formalDelivery,omitempty"`
+	JobID              string             `json:"jobId,omitempty"`
+	FileSetID          string             `json:"fileSetId"`
+	SourceVerification string             `json:"sourceVerification,omitempty"`
+	RunRecord          string             `json:"runRecord,omitempty"`
+	ArtifactDir        string             `json:"artifactDir,omitempty"`
+	Deliverables       deliverableBundle  `json:"deliverables"`
+	LogFile            string             `json:"logFile,omitempty"`
+	Log                *deliverableFile   `json:"log,omitempty"`
+	LogDiscovery       *batchLogDiscovery `json:"logDiscovery,omitempty"`
+	Evidence           evidenceBundle     `json:"evidence"`
+	ErrorCode          string             `json:"errorCode,omitempty"`
+	Phase              string             `json:"phase,omitempty"`
+	Error              string             `json:"error,omitempty"`
+	Warnings           []string           `json:"warnings,omitempty"`
 }
 
 func newBatchCollectCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
@@ -238,19 +246,35 @@ independent SAS log from the file set.`,
 				preflight.Phase = "usage"
 				return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
 			}
-			if len(expectFiles) == 0 && len(expectNAS) == 0 && strings.TrimSpace(logFile) == "" && strings.TrimSpace(logNAS) == "" {
+			if strings.TrimSpace(logNAS) != "" {
 				preflight.OK = false
-				preflight.Error = "--expect-file, --expect-nas, --log-file, or --log-nas is required for batch collect"
+				preflight.Error = "--log-nas has been removed from batch collect; pass --log-file <name> to select an existing Batch file-set log. Historical run records with NAS log references remain recoverable read-only"
 				preflight.ErrorCode = "usage.invalid_input"
 				preflight.Phase = "usage"
 				return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
 			}
-			if (logFile != "" || logNAS != "") && strings.TrimSpace(artifactDir) == "" {
+			if len(expectFiles) == 0 && len(expectNAS) == 0 && strings.TrimSpace(logFile) == "" {
 				preflight.OK = false
-				preflight.Error = "--log-file/--log-nas requires --artifact-dir to preserve the SAS log"
+				preflight.Error = "--expect-file, --expect-nas, or --log-file is required for batch collect"
 				preflight.ErrorCode = "usage.invalid_input"
 				preflight.Phase = "usage"
 				return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
+			}
+			if strings.TrimSpace(logFile) != "" {
+				if err := validateDeliverableName(logFile); err != nil || strings.Contains(logFile, ":") {
+					preflight.OK = false
+					preflight.Error = "--log-file selects an existing file name inside the Batch file set only; Pod/NAS paths and storage:path references are not accepted by collect: " + logFile
+					preflight.ErrorCode = "usage.invalid_input"
+					preflight.Phase = "usage"
+					return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
+				}
+				if strings.TrimSpace(artifactDir) == "" {
+					preflight.OK = false
+					preflight.Error = "--log-file requires --artifact-dir to preserve the SAS log"
+					preflight.ErrorCode = "usage.invalid_input"
+					preflight.Phase = "usage"
+					return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
+				}
 			}
 			mounts, err := parseStorageMounts(mountValues)
 			if err != nil {
@@ -290,9 +314,8 @@ independent SAS log from the file set.`,
 				}
 			}
 			var nasOutputs []batchNASOutput
-			var logNASOutput *batchNASOutput
-			if len(expectNAS) > 0 || strings.TrimSpace(logNAS) != "" {
-				resolved, resolvedLog, resolveErr := resolveBatchNASOutputs(manifest, mountSet, "", expectNAS, logNAS)
+			if len(expectNAS) > 0 {
+				resolved, _, resolveErr := resolveBatchNASOutputs(manifest, mountSet, "", expectNAS, "")
 				if resolveErr != nil {
 					preflight.OK = false
 					preflight.Error = resolveErr.Error()
@@ -301,19 +324,18 @@ independent SAS log from the file set.`,
 					return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
 				}
 				nasOutputs = resolved
-				logNASOutput = resolvedLog
 			}
-			if err := validateBatchNASPathConflicts(manifest, mountSet, nasOutputs, logNASOutput); err != nil {
+			if err := validateBatchNASPathConflicts(manifest, mountSet, nasOutputs, nil); err != nil {
 				preflight.OK = false
 				preflight.Error = err.Error()
 				preflight.ErrorCode = "preflight.failed"
 				preflight.Phase = "preflight"
 				return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
 			}
-			if len(expectNAS) > 0 || strings.TrimSpace(logNAS) != "" {
+			if len(expectNAS) > 0 {
 				if manifest == nil {
 					preflight.OK = false
-					preflight.Error = "--expect-nas/--log-nas requires --project so NAS paths resolve through a project manifest"
+					preflight.Error = "--expect-nas requires --project so NAS paths resolve through a project manifest"
 					preflight.ErrorCode = "preflight.failed"
 					preflight.Phase = "preflight"
 					return writeBatchCollectOutput(ioStreams, opts.cfg.Output, nil, preflight)
@@ -362,7 +384,7 @@ independent SAS log from the file set.`,
 				record.IDs.JobID = jobID
 				record.ExpectedFiles = append([]string(nil), expectFiles...)
 				record.ExpectNAS = batchRecordNASOutputs(nasOutputs)
-				record.LogFile = firstNonEmpty(logFile, logNAS)
+				record.LogFile = logFile
 				record.FormalDelivery = formal
 				record.QCPolicy = "batch-return-code"
 				record.ArtifactDir = artifactDir
@@ -405,7 +427,7 @@ independent SAS log from the file set.`,
 				result.ArtifactDir = artifact.Dir
 			}
 			collectCtx, cancelCollect := context.WithTimeout(ctx, batchCollectionTimeout(cfg))
-			source, sourceErr := verifyBatchJobSource(collectCtx, client, fileSetID, jobID, firstNonEmpty(logFile, logNAS))
+			source, sourceErr := verifyBatchJobSource(collectCtx, client, fileSetID, jobID, logFile)
 			result.SourceVerification = source.verification
 			result.Warnings = append(result.Warnings, source.warnings...)
 			result.LogFile = source.logFile
@@ -440,17 +462,33 @@ independent SAS log from the file set.`,
 				nasBundle := collectBatchNASDeliverables(manifest, mountSet, nasOutputs, jobID)
 				result.Deliverables = mergeDeliverableBundles(result.Deliverables, nasBundle)
 			}
-			effectiveLog := firstNonEmpty(result.LogFile, logNAS)
+			effectiveLog := firstNonEmpty(result.LogFile, logFile)
 			if strings.TrimSpace(effectiveLog) != "" {
-				if strings.Contains(effectiveLog, ":") {
-					result.LogFile = effectiveLog
-					result.Evidence.Log, result.Log = collectBatchNASLog(manifest, mountSet, result.ArtifactDir, effectiveLog, jobID)
-					if result.Log != nil && result.Log.Status != deliverableCollected {
-						result.Warnings = append(result.Warnings, "independent SAS log was not preserved from NAS: "+result.Log.Error)
+				result.LogFile = effectiveLog
+				if isPodAbsolutePath(effectiveLog) {
+					result.Evidence.Log, result.Log = collectMappedPodLog(effectiveLog, manifest, mountSet, result.ArtifactDir, jobID)
+					result.LogDiscovery = &batchLogDiscovery{Status: "selected", Source: "job-logFile", Path: effectiveLog}
+					if result.Evidence.Log.Status == evidenceReference {
+						result.LogDiscovery.Status = "reference_only"
+						result.LogDiscovery.Channel = "reference-only"
+						result.LogDiscovery.Error = result.Evidence.Log.Error
+					} else {
+						result.LogDiscovery.Channel = "mapped-local"
+						result.LogDiscovery.ByteVerified = result.Evidence.Log.Status == evidenceComplete
 					}
+				} else if strings.Contains(effectiveLog, ":") {
+					result.Evidence.Log = newEvidencePart(evidenceReference)
+					result.Evidence.Log.Source = "legacy-nas-reference"
+					result.Evidence.Log.Error = "legacy storage:path log references are not collected by new batch collect; recover historical run records read-only with `viya-cli recover`"
+					result.Log = &deliverableFile{Name: effectiveLog, Required: true, Status: deliverableReference, Source: "legacy-nas-reference", Verification: "reference-only", Error: result.Evidence.Log.Error, SourceJob: jobID}
+					result.LogDiscovery = &batchLogDiscovery{Status: "reference_only", Source: "legacy-nas-reference", Path: effectiveLog, Channel: "reference-only", Error: result.Evidence.Log.Error}
+					result.Warnings = append(result.Warnings, result.Evidence.Log.Error)
 				} else {
 					result.Evidence.Log, result.Log = collectBatchLog(collectCtx, client, fileSetID, jobID, effectiveLog, result.ArtifactDir)
+					result.LogDiscovery = &batchLogDiscovery{Status: "selected", Source: "explicit-log-file", Path: effectiveLog, Channel: "batch-file-set", ByteVerified: result.Evidence.Log.Status == evidenceComplete}
 					if result.Log != nil && result.Log.Status != deliverableCollected {
+						result.LogDiscovery.Status = "missing"
+						result.LogDiscovery.Error = firstNonEmpty(result.Log.Error, result.Evidence.Log.Error)
 						result.Warnings = append(result.Warnings, "independent SAS log was not preserved from the Batch file set: "+result.Log.Error)
 					}
 				}
@@ -468,12 +506,12 @@ independent SAS log from the file set.`,
 				result.OK = false
 				result.ErrorCode = "evidence.incomplete"
 				result.Phase = "evidence"
-				result.Error = "formal Batch delivery requires preserving an independent SAS log (--log-file or --log-nas, or a job record logFile); STDOUT/STDERR are not a substitute"
+				result.Error = "formal Batch delivery requires preserving a byte-verified independent SAS log (--log-file selecting an existing file-set log, or a job record logFile with a mapped/verified channel); STDOUT/STDERR are not a substitute"
 			} else if !logOK {
 				result.OK = false
 				result.ErrorCode = "evidence.incomplete"
 				result.Phase = "evidence"
-				result.Error = fmt.Sprintf("independent SAS log %q was not preserved (evidence %s)", firstNonEmpty(result.LogFile, logNAS), result.Evidence.Log.Status)
+				result.Error = fmt.Sprintf("independent SAS log %q was not preserved (evidence %s)", result.LogFile, result.Evidence.Log.Status)
 			} else {
 				result.OK = downloadOnly || deliverablesOK && logOK
 			}
@@ -495,9 +533,10 @@ independent SAS log from the file set.`,
 	cmd.Flags().StringVar(&jobID, "job", "", "Batch job ID that produced the files (required for formal delivery; used to verify fileSetId, never resubmitted)")
 	cmd.Flags().StringVar(&artifactDir, "artifact-dir", "", "New or empty directory for collected files and result.json")
 	cmd.Flags().StringArrayVar(&expectFiles, "expect-file", nil, "Expected output file name inside the Batch file set (repeatable)")
-	cmd.Flags().StringVar(&logFile, "log-file", "", "SAS log file name inside the Batch file set to preserve as log.txt")
+	cmd.Flags().StringVar(&logFile, "log-file", "", "Existing SAS log file name inside the Batch file set to preserve as log.txt (selection only; never writes or submits)")
 	cmd.Flags().StringArrayVar(&expectNAS, "expect-nas", nil, "Expected NAS output as storage:relativePath (repeatable; requires --project)")
-	cmd.Flags().StringVar(&logNAS, "log-nas", "", "SAS log on NAS as storage:relativePath")
+	cmd.Flags().StringVar(&logNAS, "log-nas", "", "Removed from batch collect; historical records remain recoverable with recover")
+	_ = cmd.Flags().MarkHidden("log-nas")
 	cmd.Flags().StringVar(&projectFile, "project", "", "Project manifest used for NAS path resolution")
 	cmd.Flags().StringArrayVar(&mountValues, "mount", nil, "Map a logical storage to a local path (repeatable)")
 	cmd.Flags().BoolVar(&downloadOnly, "download-only", false, "Ordinary download: do not require a verified job association or independent SAS log")
@@ -722,6 +761,7 @@ func writeBatchCollectArtifacts(dir string, result batchCollectResult) error {
 		"sourceVerification": result.SourceVerification,
 		"deliverables":       result.Deliverables,
 		"logFile":            result.LogFile,
+		"logDiscovery":       result.LogDiscovery,
 		"log":                result.Log,
 		"evidence":           result.Evidence,
 		"warnings":           result.Warnings,
@@ -760,9 +800,10 @@ func newBatchSubmitCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
 	flags.StringVar(&runOpts.contextID, "context-id", "", "Batch context ID (default: VIYA_BATCH_CONTEXT_ID)")
 	flags.StringVar(&runOpts.contextName, "context-name", "", "Batch context name (default: VIYA_BATCH_CONTEXT_NAME)")
 	flags.StringVar(&runOpts.sasOptions, "sas-options", "", "SAS options string passed to the batch launcher")
-	flags.StringVar(&runOpts.logFile, "log-file", "", "Log file name written by the batch job")
-	flags.StringVar(&runOpts.listFile, "list-file", "", "Listing file name written by the batch job")
-	flags.StringVar(&runOpts.outputDir, "output-dir", "", "Output directory for batch job files")
+	flags.StringVar(&runOpts.remLogPath, "rem-log-path", "", "Batch v2 native SAS log write path in the Batch pod: absolute /path or bare filename relative to the remote output directory")
+	flags.StringVar(&runOpts.listFile, "list-file", "", "Batch v2 native listing write path in the Batch pod (absolute path or name relative to the remote output directory)")
+	flags.StringVar(&runOpts.outputDir, "output-dir", "", "Batch v2 native remote output directory in the Batch pod")
+	flags.StringVar(&runOpts.adapter, "batch-adapter", batchAdapterAuto, "Batch request adapter: auto (v1 unless v2 native fields are used), rest-v1, or rest-v2")
 	flags.BoolVar(&runOpts.includeOutput, "include-output", false, "Collect STDOUT/STDERR after the job completes")
 	flags.BoolVar(&runOpts.wait, "wait", false, "Wait for the batch job to reach a terminal state")
 	flags.DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Batch job polling interval")
@@ -770,8 +811,18 @@ func newBatchSubmitCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
 }
 
 func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOpts batchRunOptions) error {
-	if strings.TrimSpace(runOpts.logFile) != "" && strings.TrimSpace(runOpts.artifactDir) == "" {
-		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: "--log-file requires --artifact-dir to preserve the SAS log", ErrorCode: "usage.invalid_input", Phase: "usage", Deliverables: newDeliverableBundle()})
+	if strings.TrimSpace(runOpts.logNAS) != "" {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+			SchemaVersion: cliResultSchemaVersion, Deliverables: newDeliverableBundle(),
+			Error:     "--log-nas has been removed from new Batch runs; use --rem-log-path for a Batch-native write path, and historical run records with NAS log references remain recoverable read-only",
+			ErrorCode: "usage.invalid_input", Phase: "usage",
+		})
+	}
+	if _, err := validateBatchRequestOptions(runOpts.adapter, runOpts.remLogPath, runOpts.listFile, runOpts.outputDir); err != nil {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+			SchemaVersion: cliResultSchemaVersion, Deliverables: newDeliverableBundle(),
+			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
+		})
 	}
 	if err := validateCodeSource(runOpts.code, runOpts.file); err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_input", Phase: "usage", Deliverables: newDeliverableBundle()})
@@ -779,23 +830,25 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	if err := validateExpectedFiles(runOpts.expectFiles, runOpts.artifactDir); err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_input", Phase: "usage", Deliverables: newDeliverableBundle()})
 	}
-	if adapter := strings.TrimSpace(runOpts.adapter); adapter != "" && adapter != "rest-v1" {
-		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
-			SchemaVersion: cliResultSchemaVersion, Deliverables: newDeliverableBundle(),
-			Error:     fmt.Sprintf("unsupported --batch-adapter %q; only the SDK Batch REST v1 request adapter is implemented and no silent adapter switch is allowed", adapter),
-			ErrorCode: "preflight.failed", Phase: "preflight",
-		})
-	}
 	if strings.TrimSpace(runOpts.programStore) != "" || strings.TrimSpace(runOpts.programPath) != "" {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
 			SchemaVersion: cliResultSchemaVersion, Deliverables: newDeliverableBundle(),
-			Error:     "starting a Batch program from a NAS path is not supported by the verified SDK Batch REST v1 request; upload it with --file/--code or keep the program in the file set",
+			Error:     "starting a Batch program from a NAS path is not supported by the verified SDK Batch request; upload it with --file/--code or keep the program in the file set",
 			ErrorCode: "preflight.failed", Phase: "preflight",
 		})
 	}
 	mounts, err := parseStorageMounts(runOpts.mounts)
 	if err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_input", Phase: "usage", Deliverables: newDeliverableBundle()})
+	}
+	mountSet := project.NewMountSet(mounts)
+	for _, issue := range mountSet.Issues() {
+		if issue.Severity == "error" {
+			return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+				SchemaVersion: cliResultSchemaVersion, Deliverables: newDeliverableBundle(),
+				Error: issue.Message, ErrorCode: "preflight.failed", Phase: "preflight",
+			})
+		}
 	}
 	var manifest *project.Manifest
 	if strings.TrimSpace(runOpts.projectFile) != "" {
@@ -812,21 +865,27 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 			runOpts.contextName = loaded.Runs.Batch.ContextName
 		}
 	}
-	if len(runOpts.expectNAS) > 0 || strings.TrimSpace(runOpts.logNAS) != "" {
+	if len(runOpts.expectNAS) > 0 {
 		if manifest == nil {
-			return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: "--expect-nas/--log-nas requires --project so NAS paths resolve through a project manifest", ErrorCode: "preflight.failed", Phase: "preflight", Deliverables: newDeliverableBundle()})
+			return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: "--expect-nas requires --project so NAS paths resolve through a project manifest", ErrorCode: "preflight.failed", Phase: "preflight", Deliverables: newDeliverableBundle()})
 		}
 		if len(mounts) == 0 {
 			return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: "formal NAS Batch delivery requires a mapped storage; without a local mount only remote references are possible", ErrorCode: "preflight.failed", Phase: "preflight", Deliverables: newDeliverableBundle()})
 		}
 	}
-	sasCode, err := readCode(runOpts.code, runOpts.file, ioStreams.stdin)
+	rawCode, err := readCode(runOpts.code, runOpts.file, ioStreams.stdin)
 	if err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.read_input", Phase: "usage", Deliverables: newDeliverableBundle()})
 	}
-	if strings.TrimSpace(sasCode) == "" {
+	if strings.TrimSpace(rawCode) == "" {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: "SAS code is empty", ErrorCode: "usage.empty_input", Phase: "usage", Deliverables: newDeliverableBundle()})
 	}
+	programName := batchProgramName(runOpts)
+	programSource, sourceErr := newProgramSource(runOpts.code, runOpts.file, rawCode, rawCode, manifest, mountSet)
+	if sourceErr != nil {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: sourceErr.Error(), ErrorCode: "preflight.failed", Phase: "preflight", Deliverables: newDeliverableBundle()})
+	}
+	setProgramActualPodRead(&programSource, "batch-file-set-program", programName)
 
 	artifact, err := prepareArtifactDir(runOpts.artifactDir)
 	if err != nil {
@@ -837,7 +896,6 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		runOpts.artifactDir = artifact.Dir
 	}
 
-	programName := batchProgramName(runOpts)
 	jobName := runOpts.name
 	if jobName == "" {
 		jobName = programName
@@ -846,38 +904,52 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	if artifact != nil {
 		runID = artifact.RunID
 	}
-	mountSet := project.NewMountSet(mounts)
-	for _, issue := range mountSet.Issues() {
-		if issue.Severity == "error" {
+	nasOutputs, _, err := resolveBatchNASOutputs(manifest, mountSet, runID, runOpts.expectNAS, "")
+	if err != nil {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+			SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
+			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
+		})
+	}
+	var remLogConflictOutput *batchNASOutput
+	if strings.TrimSpace(runOpts.remLogPath) != "" && isPodAbsolutePath(runOpts.remLogPath) && manifest != nil {
+		resolution := manifest.ResolvePodPath(strings.TrimSpace(runOpts.remLogPath), mountSet)
+		switch resolution.Status {
+		case "conflict":
 			return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
 				SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
-				Error: issue.Message, ErrorCode: "preflight.failed", Phase: "preflight",
+				Error: resolution.Error, ErrorCode: "preflight.failed", Phase: "preflight",
 			})
+		case "mapped", "unmapped":
+			if resolution.Storage != "" && resolution.ServerPath != "" {
+				remLogConflictOutput = &batchNASOutput{
+					Key: "LOG", Name: resolution.RelativePath, Storage: resolution.Storage,
+					StorageRoot:  manifestStorageRoot(*manifest, resolution.Storage),
+					DeclaredPath: resolution.RelativePath, Path: resolution.RelativePath,
+					ServerPath: resolution.ServerPath, LocalPath: resolution.LocalPath,
+					LocalMapped: resolution.Mapped, Role: "log", Verify: "bytes",
+				}
+			}
 		}
 	}
-	nasOutputs, logNASOutput, err := resolveBatchNASOutputs(manifest, mountSet, runID, runOpts.expectNAS, runOpts.logNAS)
+	if err := validateBatchNASPathConflicts(manifest, mountSet, nasOutputs, remLogConflictOutput); err != nil {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+			SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
+			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
+		})
+	}
+	preamble, err := buildBatchProgramPreamble(manifest, mountSet, runID, nasOutputs, nil, programSource)
 	if err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
 			SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
 			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
 		})
 	}
-	if err := validateBatchNASPathConflicts(manifest, mountSet, nasOutputs, logNASOutput); err != nil {
-		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
-			SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
-			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
-		})
-	}
-	preamble, err := buildBatchProgramPreamble(manifest, mountSet, runID, nasOutputs, logNASOutput)
-	if err != nil {
-		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
-			SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
-			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
-		})
-	}
+	sasCode := rawCode
 	if preamble != "" {
-		sasCode = preamble + "\n" + sasCode
+		sasCode = preamble + "\n" + rawCode
 	}
+	programSource.SubmittedCodeSHA256 = sha256Hex(sasCode)
 	formal := len(runOpts.expectFiles) > 0 || len(nasOutputs) > 0
 	deliveryKind := "debug-run"
 	if formal {
@@ -903,6 +975,9 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		RunRecord:        recorder.Path(),
 		ArtifactDir:      runOpts.artifactDir,
 		Program:          programName,
+		ProgramName:      programName,
+		RemLogPath:       runOpts.remLogPath,
+		Source:           &programSource,
 		Name:             jobName,
 		FormalDelivery:   formal,
 		DeliveryKind:     deliveryKind,
@@ -925,20 +1000,16 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		record.Source = runSource{
 			Operation:     "batch-run",
 			ProgramFile:   runOpts.file,
+			ProgramServer: programSource.DerivedPodPath,
 			CodeSHA256:    sha256Hex(sasCode),
 			ProgramSHA256: sha256Hex(sasCode),
 			ProjectPath:   manifestPath(manifest),
 			ProjectSHA256: projectContentSHA(manifest),
+			ProgramSource: programSourceRecordFields(programSource),
 		}
 		record.ExpectedFiles = append([]string(nil), runOpts.expectFiles...)
 		record.ExpectNAS = batchRecordNASOutputs(nasOutputs)
 		record.FormalDelivery = formal
-		if logNASOutput != nil {
-			rec := batchRecordNASOutputs([]batchNASOutput{*logNASOutput})
-			if len(rec) > 0 {
-				record.LogNAS = &rec[0]
-			}
-		}
 		record.ArtifactDir = runOpts.artifactDir
 	})
 	setFailure := func(code, phase, message string) {
@@ -1023,6 +1094,7 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 			record.LogFile = result.LogFile
 			record.Outputs = batchRecordOutputs(result.Deliverables)
 			record.SourceVerification = result.SourceVerification
+			record.Source.RequestVersion = result.BatchRequestVersion
 			record.QCPolicy = "batch-return-code"
 			record.LogSHA256 = result.Evidence.Log.SHA256
 		})
@@ -1159,12 +1231,19 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		return finish()
 	}
 
-	requestLogFile := runOpts.logFile
-	if logNASOutput != nil {
-		requestLogFile = ""
+	plan, planErr := buildBatchJobRequest(fileSet.ID, contextID, programName, jobName, runOpts.sasOptions, runOpts.remLogPath, runOpts.listFile, runOpts.outputDir, runOpts.includeOutput, runOpts.adapter)
+	if planErr != nil {
+		result.SubmissionStatus = submissionNotSubmitted
+		result.Status = statusUnknown
+		setFailure("preflight.failed", "preflight", planErr.Error())
+		_ = syncRecord()
+		return finish()
 	}
+	result.BatchAdapter = fmt.Sprintf("rest-v%d", plan.Version)
+	result.BatchRequestVersion = plan.Version
 	if err := recorder.Update(func(record *runRecord) {
 		record.IDs.FileSetID = result.FileSetID
+		record.Source.RequestVersion = plan.Version
 		record.Status = submissionSubmitting
 		record.Phase = "submit"
 	}); err != nil {
@@ -1172,28 +1251,28 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		setFailure("record.failed", "record", err.Error())
 		return finish()
 	}
-	job, err := client.CreateBatchJob(ctx, viya.SubmitBatchJobRequest{
-		FileSetID:       fileSet.ID,
-		SASProgramName:  programName,
-		SASOptions:      runOpts.sasOptions,
-		LogFile:         requestLogFile,
-		ListFile:        runOpts.listFile,
-		OutputDir:       runOpts.outputDir,
-		WatchOutput:     runOpts.includeOutput,
-		Version:         1,
-		LauncherOptions: viya.LauncherOptions{BatchContextID: contextID, JobName: jobName},
-	})
-	if err != nil {
-		submitStatus := classifySubmitError(err)
-		result.SubmissionStatus = submitStatus
+	submission, submitErr := submitBatchJobWithSDK(ctx, client, plan)
+	if submitErr != nil || submission.Outcome != "succeeded" {
+		result.SubmissionStatus = submissionStatusFromOutcome(submission.Outcome)
 		result.Status = statusUnknown
-		if submitStatus == submissionRejected {
-			setFailure("submit.rejected", "submit", "Batch service rejected the submission: "+err.Error())
-		} else {
-			setFailure("submit.unknown", "submit", "Batch submission result is unknown; the service may have accepted the job: "+err.Error())
+		message := "Batch submission was not accepted"
+		if submitErr != nil {
+			message = submitErr.Error()
+		}
+		switch submission.Outcome {
+		case "not_sent":
+			setFailure("submit.rejected", "submit", "Batch request was rejected locally before any POST: "+message)
+		case "rejected":
+			setFailure("submit.rejected", "submit", "Batch service rejected the submission: "+message)
+		default:
+			setFailure("submit.unknown", "submit", "Batch submission result is unknown; the service may have accepted the job: "+message)
 		}
 		_ = syncRecord()
 		return finish()
+	}
+	job := submission.Job
+	if strings.TrimSpace(submission.JobID) != "" {
+		job.ID = submission.JobID
 	}
 	if strings.TrimSpace(job.ID) == "" {
 		result.SubmissionStatus = submissionUnknown
@@ -1294,9 +1373,10 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	}
 
 	// Confirm the job-to-file-set association from the job record for formal
-	// delivery. The submitted job response may omit fileSetId; read it once.
+	// delivery and for log discovery. The submitted job response may omit
+	// fileSetId or logFile; read the job record once when needed.
 	jobInfo := finalJob
-	if formal && strings.TrimSpace(jobInfo.FileSetID) == "" {
+	if strings.TrimSpace(jobInfo.FileSetID) == "" || (strings.TrimSpace(jobInfo.LogFile) == "" && (formal || runOpts.artifactDir != "" || strings.TrimSpace(runOpts.remLogPath) != "")) {
 		infoCtx, cancelInfo := context.WithTimeout(context.Background(), 30*time.Second)
 		readJob, readErr := client.GetBatchJobInfo(infoCtx, job.ID)
 		cancelInfo()
@@ -1328,30 +1408,42 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		nasBundle := collectBatchNASDeliverables(manifest, mountSet, nasOutputs, job.ID)
 		result.Deliverables = mergeDeliverableBundles(result.Deliverables, nasBundle)
 	}
-	effectiveLog := firstNonEmpty(runOpts.logFile, jobInfo.LogFile, job.LogFile)
-	if logNASOutput != nil {
-		result.LogFile = logNASOutput.Storage + ":" + logNASOutput.Path
-		result.Evidence.Log, result.Log = collectBatchNASLogFromOutput(*logNASOutput, manifest, mountSet, runOpts.artifactDir, job.ID)
-		if result.Log != nil && result.Log.Status != deliverableCollected {
-			result.Warnings = append(result.Warnings, "independent SAS log was not preserved from NAS: "+result.Log.Error)
-		}
-	} else if effectiveLog != "" {
-		result.LogFile = effectiveLog
-		result.Evidence.Log, result.Log = collectBatchLog(deliverableCtx, client, fileSet.ID, job.ID, effectiveLog, runOpts.artifactDir)
-		if result.Log != nil && result.Log.Status != deliverableCollected {
-			result.Warnings = append(result.Warnings, "independent SAS log was not preserved from the Batch file set: "+result.Log.Error)
+	discovery := batchLogDiscovery{Status: "not_requested"}
+	if formal || runOpts.artifactDir != "" || strings.TrimSpace(runOpts.remLogPath) != "" {
+		discovery = discoverBatchLog(deliverableCtx, client, fileSet.ID, jobInfo, programName, runOpts.remLogPath, runOpts.outputDir)
+		result.Warnings = append(result.Warnings, discovery.Warnings...)
+		if discovery.Status != "not_requested" && discovery.Status != "reference_only" && discovery.Status != "missing" && discovery.Status != "ambiguous" {
+			result.LogFile = discovery.Path
+			result.Evidence.Log, result.Log, discovery = collectDiscoveredBatchLog(deliverableCtx, client, fileSet.ID, job.ID, discovery, manifest, mountSet, runOpts.artifactDir)
+			if result.Log != nil && result.Log.Status != deliverableCollected {
+				result.Warnings = append(result.Warnings, "independent SAS log was not preserved: "+firstNonEmpty(result.Log.Error, discovery.Error))
+			}
+		} else if discovery.Status == "reference_only" || discovery.Status == "missing" || discovery.Status == "ambiguous" {
+			if discovery.Path != "" {
+				result.LogFile = discovery.Path
+			} else if strings.TrimSpace(runOpts.remLogPath) != "" {
+				result.LogFile = strings.TrimSpace(runOpts.remLogPath)
+			}
+			result.Evidence.Log, result.Log, discovery = collectDiscoveredBatchLog(deliverableCtx, client, fileSet.ID, job.ID, discovery, manifest, mountSet, runOpts.artifactDir)
+			if result.Log != nil && result.Log.Status != deliverableCollected {
+				result.Warnings = append(result.Warnings, "independent SAS log was not preserved: "+firstNonEmpty(result.Log.Error, discovery.Error))
+			}
 		}
 	}
+	result.LogDiscovery = &discovery
 	cancelDeliverables()
 	if result.Deliverables.Expected > 0 && !result.Deliverables.complete() {
 		setFailure("deliverables.incomplete", "collect", fmt.Sprintf("expected SAS files were not all collected: %d of %d", result.Deliverables.Collected, result.Deliverables.Expected))
 	}
-	if formal && result.LogFile == "" {
-		setFailure("evidence.incomplete", "evidence", "formal Batch delivery requires an independent SAS log; pass --log-file or --log-nas, or ensure the job record exposes logFile. STDOUT/STDERR are not a substitute")
-		_ = syncRecord()
-		return finish()
-	}
-	if result.LogFile != "" && result.Evidence.Log.Status != evidenceComplete {
+	if formal && (result.LogFile == "" || result.Evidence.Log.Status != evidenceComplete) {
+		reason := "formal Batch delivery requires a byte-verified independent SAS log; STDOUT/STDERR are not a substitute"
+		if result.Evidence.Log.Error != "" {
+			reason += ": " + result.Evidence.Log.Error
+		} else if discovery.Error != "" {
+			reason += ": " + discovery.Error
+		}
+		setFailure("evidence.incomplete", "evidence", reason)
+	} else if result.LogFile != "" && result.Evidence.Log.Status != evidenceComplete && result.Evidence.Log.Status != evidenceReference {
 		setFailure("evidence.incomplete", "evidence", fmt.Sprintf("independent SAS log %q was not preserved (evidence %s)", result.LogFile, result.Evidence.Log.Status))
 	}
 	_ = syncRecord()
@@ -1414,6 +1506,22 @@ func isTerminalBatchState(state string) bool {
 }
 
 func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOpts batchRunOptions) error {
+	fail := func(code, phase string, err error) error {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+			SchemaVersion: cliResultSchemaVersion, FileSetID: runOpts.fileSetID, Program: runOpts.program,
+			Name: runOpts.name, RemLogPath: runOpts.remLogPath,
+			SubmissionStatus: submissionNotSubmitted,
+			QC:               qcSummary{Policy: "batch-return-code", Status: qcNotRun},
+			Deliverables:     newDeliverableBundle(),
+			Evidence:         evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+			Error:            err.Error(), ErrorCode: code, Phase: phase,
+		})
+	}
+	// Validate request shape and adapter locally before any network call.
+	preflightPlan, preflightErr := buildBatchJobRequest(runOpts.fileSetID, "preflight-context", runOpts.program, firstNonEmpty(runOpts.name, runOpts.program), runOpts.sasOptions, runOpts.remLogPath, runOpts.listFile, runOpts.outputDir, runOpts.includeOutput, runOpts.adapter)
+	if preflightErr != nil {
+		return fail("preflight.failed", "preflight", preflightErr)
+	}
 	client, ctx, cancel, cfg, err := newConfiguredClientContext(parent, opts.cfg)
 	if err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{Error: err.Error()})
@@ -1421,13 +1529,16 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 	defer cancel()
 
 	result := batchRunResult{
-		SchemaVersion: cliResultSchemaVersion,
-		FileSetID:     runOpts.fileSetID,
-		Program:       runOpts.program,
-		Name:          runOpts.name,
-		QC:            qcSummary{Policy: "batch-return-code", Status: qcNotRun},
-		Deliverables:  newDeliverableBundle(),
-		Evidence:      evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+		SchemaVersion:       cliResultSchemaVersion,
+		FileSetID:           runOpts.fileSetID,
+		Program:             runOpts.program,
+		Name:                runOpts.name,
+		RemLogPath:          runOpts.remLogPath,
+		SubmissionStatus:    submissionNotSubmitted,
+		BatchRequestVersion: preflightPlan.Version,
+		QC:                  qcSummary{Policy: "batch-return-code", Status: qcNotRun},
+		Deliverables:        newDeliverableBundle(),
+		Evidence:            evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
 	}
 	contextID, contextName, err := resolveBatchContext(ctx, client, runOpts.contextID, runOpts.contextName)
 	if err != nil {
@@ -1439,23 +1550,43 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 	if result.Name == "" {
 		result.Name = runOpts.program
 	}
-
-	job, err := client.CreateBatchJob(ctx, viya.SubmitBatchJobRequest{
-		FileSetID:       runOpts.fileSetID,
-		SASProgramName:  runOpts.program,
-		SASOptions:      runOpts.sasOptions,
-		LogFile:         runOpts.logFile,
-		ListFile:        runOpts.listFile,
-		OutputDir:       runOpts.outputDir,
-		WatchOutput:     runOpts.includeOutput,
-		Version:         1,
-		LauncherOptions: viya.LauncherOptions{BatchContextID: contextID, JobName: result.Name},
-	})
+	plan, err := buildBatchJobRequest(runOpts.fileSetID, contextID, runOpts.program, result.Name, runOpts.sasOptions, runOpts.remLogPath, runOpts.listFile, runOpts.outputDir, runOpts.includeOutput, runOpts.adapter)
 	if err != nil {
 		result.Error = err.Error()
+		result.ErrorCode = "preflight.failed"
+		result.Phase = "preflight"
 		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
 	}
+	result.BatchAdapter = fmt.Sprintf("rest-v%d", plan.Version)
+	result.BatchRequestVersion = plan.Version
+	submission, submitErr := submitBatchJobWithSDK(ctx, client, plan)
+	result.BatchAdapter = fmt.Sprintf("rest-v%d", plan.Version)
+	result.BatchRequestVersion = plan.Version
+	if submitErr != nil || submission.Outcome != "succeeded" {
+		result.SubmissionStatus = submissionStatusFromOutcome(submission.Outcome)
+		result.Error = firstNonEmpty(fmt.Sprint(submitErr), "Batch submission was not accepted")
+		if submitErr == nil {
+			result.Error = "Batch submission was not accepted"
+		}
+		switch submission.Outcome {
+		case "not_sent":
+			result.ErrorCode = "submit.rejected"
+			result.Phase = "submit"
+		case "rejected":
+			result.ErrorCode = "submit.rejected"
+			result.Phase = "submit"
+		default:
+			result.ErrorCode = "submit.unknown"
+			result.Phase = "submit"
+		}
+		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
+	}
+	job := submission.Job
+	if strings.TrimSpace(submission.JobID) != "" {
+		job.ID = submission.JobID
+	}
 	if strings.TrimSpace(job.ID) == "" {
+		result.SubmissionStatus = submissionUnknown
 		result.Error = "Batch service did not return a job ID; this is not a successful submission"
 		result.ErrorCode = "submit.missing_job_id"
 		result.Phase = "submit"
@@ -1463,6 +1594,8 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 	}
 	result.JobID = job.ID
 	result.State = job.State
+	result.Accepted = true
+	result.SubmissionStatus = submissionAccepted
 	if runOpts.artifactDir != "" {
 		checkpoint := map[string]any{
 			"kind":        "batch-run",

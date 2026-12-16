@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -42,16 +43,22 @@ type planProjectSummary struct {
 }
 
 type planProgramSummary struct {
-	Source      string `json:"source"`
-	File        string `json:"file,omitempty"`
-	Storage     string `json:"storage,omitempty"`
-	Path        string `json:"path,omitempty"`
-	ServerPath  string `json:"serverPath,omitempty"`
-	LocalPath   string `json:"localPath,omitempty"`
-	LocalMapped bool   `json:"localMapped,omitempty"`
-	SHA256      string `json:"sha256,omitempty"`
-	HashSource  string `json:"hashSource,omitempty"`
-	Error       string `json:"error,omitempty"`
+	Source           string `json:"source"`
+	File             string `json:"file,omitempty"`
+	Storage          string `json:"storage,omitempty"`
+	Path             string `json:"path,omitempty"`
+	ServerPath       string `json:"serverPath,omitempty"`
+	LocalPath        string `json:"localPath,omitempty"`
+	LocalMapped      bool   `json:"localMapped,omitempty"`
+	LocalFileSHA256  string `json:"localFileSha256,omitempty"`
+	DerivedPodPath   string `json:"derivedPodPath,omitempty"`
+	DerivedPodDir    string `json:"derivedPodDir,omitempty"`
+	DerivedPodStatus string `json:"derivedPodStatus,omitempty"`
+	DerivedPodError  string `json:"derivedPodError,omitempty"`
+	ActualPodRead    string `json:"actualPodReadSource,omitempty"`
+	SHA256           string `json:"sha256,omitempty"`
+	HashSource       string `json:"hashSource,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 type planOutputSummary struct {
@@ -242,10 +249,14 @@ func checkPlan(opts planCheckOptions) (planCheckResult, plan.Plan, *project.Mani
 	}
 	result.Issues = append(result.Issues, planBindingIssues(loaded, manifest, mounts, &result)...)
 	result.Sessions = summarizePlanSessions(loaded, graph)
+	outputCollection := "verify: bytes reads and validates bytes through a local mount; without a mount a reference output only records its server path"
+	if sdkTypeSupportsComputeFileRead() {
+		outputCollection = "verify: bytes reads and validates bytes through a local mount or the read-only Compute file channel supplied by the linked candidate SDK; without a channel a reference output only records its server path"
+	}
 	result.Capabilities = planCapabilities{
 		ComputeSessions:  "isolated by default; tasks with the same explicit session run one at a time in a shared session",
 		Batch:            "not orchestrated by compute plan; use batch run/collect separately",
-		OutputCollection: "verify: bytes reads and validates bytes through a local mount; without a mount a reference output only records its server path",
+		OutputCollection: outputCollection,
 		NoLocalMount:     "server paths are used as-is; /pubdata is never probed as a local path",
 		DataPreview:      "field/label/type discovery is row-free by default; row preview requires an explicit opt-in",
 		Limits: []string{
@@ -510,6 +521,22 @@ func summarizePlanTasks(loaded plan.Plan, manifest *project.Manifest, mounts pro
 				programPath = filepath.Join(loaded.Dir, programPath)
 			}
 			summary.Program.File = programPath
+			summary.Program.DerivedPodStatus = "unmapped"
+			if manifest != nil {
+				resolution := manifest.ResolveClientPath(programPath, mounts)
+				switch resolution.Status {
+				case "mapped":
+					summary.Program.DerivedPodStatus = "mapped"
+					summary.Program.DerivedPodPath = resolution.ServerPath
+					summary.Program.DerivedPodDir = path.Dir(resolution.ServerPath)
+				case "conflict", "invalid":
+					summary.Program.DerivedPodStatus = resolution.Status
+					summary.Program.DerivedPodError = resolution.Error
+					result.Issues = append(result.Issues, planIssue{Severity: "error", Task: task.ID, Field: "program.file", Message: resolution.Error})
+				default:
+					summary.Program.DerivedPodStatus = "unmapped"
+				}
+			}
 			info, statErr := os.Stat(programPath)
 			switch {
 			case statErr != nil:
@@ -527,7 +554,8 @@ func summarizePlanTasks(loaded plan.Plan, manifest *project.Manifest, mounts pro
 					summary.Program.Error = fmt.Sprintf("referenced SAS file %s is empty", programPath)
 					result.Issues = append(result.Issues, planIssue{Severity: "error", Task: task.ID, Field: "program.file", Message: summary.Program.Error})
 				} else {
-					summary.Program.SHA256 = sha256HexBytes(content)
+					summary.Program.LocalFileSHA256 = sha256HexBytes(content)
+					summary.Program.SHA256 = summary.Program.LocalFileSHA256
 					summary.Program.HashSource = "local-file"
 				}
 			}
@@ -674,9 +702,9 @@ func summarizePlanTasks(loaded plan.Plan, manifest *project.Manifest, mounts pro
 			case plan.VerifyReference:
 				summary.Outputs[index].Status = "reference"
 			case plan.VerifyBytes:
-				if !location.LocalMapped {
+				if !location.LocalMapped && !sdkTypeSupportsComputeFileRead() {
 					summary.Outputs[index].Status = "unsupported"
-					summary.Outputs[index].Error = "verify: bytes requires a local mount for " + output.Storage + "; map it with --mount or use verify: reference"
+					summary.Outputs[index].Error = "verify: bytes requires a local mount for " + output.Storage + " (or a linked SDK with the read-only Compute file channel); map it with --mount or use verify: reference"
 					result.Issues = append(result.Issues, planIssue{Severity: "error", Task: task.ID, Field: fmt.Sprintf("outputs[%d].verify", index), Message: summary.Outputs[index].Error})
 					continue
 				}

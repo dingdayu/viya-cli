@@ -86,6 +86,8 @@
             "partial",
             "empty",
             "missing",
+            "reference",
+            "ambiguous",
             "not_requested"
           ]
         },
@@ -333,6 +335,9 @@
         },
         "hashCheck": {
           "type": "string"
+        },
+        "recoveredPath": {
+          "type": "string"
         }
       }
     },
@@ -428,6 +433,24 @@
         },
         "errorCode": {
           "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/programSource"
+        },
+        "programFile": {
+          "type": "string"
+        },
+        "programServerPath": {
+          "type": "string"
+        },
+        "programSha256": {
+          "type": "string"
+        },
+        "programHashSource": {
+          "type": "string"
+        },
+        "recoveredPath": {
+          "type": "string"
         }
       }
     },
@@ -494,6 +517,9 @@
         },
         "error": {
           "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/programSource"
         }
       }
     },
@@ -702,6 +728,31 @@
         },
         "error": {
           "type": "string"
+        },
+        "remLogPath": {
+          "type": "string"
+        },
+        "programName": {
+          "type": "string"
+        },
+        "batchAdapter": {
+          "type": "string"
+        },
+        "batchRequestVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "logDiscovery": {
+          "$ref": "#/$defs/logDiscovery"
+        },
+        "source": {
+          "$ref": "#/$defs/programSource"
+        },
+        "fileSetKept": {
+          "type": "boolean"
+        },
+        "cleanup": {
+          "type": "string"
         }
       }
     },
@@ -771,6 +822,9 @@
         },
         "error": {
           "type": "string"
+        },
+        "logDiscovery": {
+          "$ref": "#/$defs/logDiscovery"
         }
       }
     },
@@ -1166,6 +1220,82 @@
         },
         "syscc": {
           "type": "integer"
+        }
+      }
+    },
+    "programSource": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "localFile": {
+          "type": "string"
+        },
+        "localFileSha256": {
+          "type": "string"
+        },
+        "submittedCodeSha256": {
+          "type": "string"
+        },
+        "derivedPodPath": {
+          "type": "string"
+        },
+        "derivedPodDir": {
+          "type": "string"
+        },
+        "derivedPodStatus": {
+          "type": "string"
+        },
+        "derivedPodError": {
+          "type": "string"
+        },
+        "actualPodReadSource": {
+          "type": "string"
+        },
+        "actualPodReadPath": {
+          "type": "string"
+        },
+        "hashSource": {
+          "type": "string"
+        },
+        "podSourceVerified": {
+          "type": "boolean"
+        }
+      }
+    },
+    "logDiscovery": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "channel": {
+          "type": "string"
+        },
+        "byteVerified": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

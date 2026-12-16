@@ -84,6 +84,8 @@ func newRunCommand(ioStreams cliIO) *cobra.Command {
 	flags.StringVar(&opts.code, "code", "", "SAS code to execute")
 	flags.StringVar(&opts.file, "file", "", "Path to a .sas file to execute, or - for stdin")
 	flags.StringVar(&opts.artifactDir, "artifact-dir", "", "Create a new run directory and write program/log/listing/result/manifest evidence")
+	flags.StringVar(&opts.projectFile, "project", "", "Project manifest used for SAS-side path bindings and client-to-Pod program path mapping")
+	flags.StringArrayVar(&opts.mounts, "mount", nil, "Map a logical storage to a local path for program/input binding (repeatable)")
 	flags.BoolVar(&opts.includeNotes, "include-notes", false, "Include NOTE lines in diagnostics")
 	flags.BoolVar(&opts.failOnWarning, "fail-on-warning", false, "Deprecated alias for --qc warnings")
 	flags.StringVar(&opts.qcPolicy, "qc", "", "QC gate: off, errors (default), warnings, or strict")
@@ -599,7 +601,7 @@ to a file.`,
 				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
 			}
 			defer cancel()
-			info, err := client.GetJobExecutionJobLogInfo(ctx, id)
+			info, err := getJobExecutionJobLog(ctx, client, id)
 			if err != nil {
 				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
 			}
@@ -971,33 +973,42 @@ func finishJobExecution(ioStreams cliIO, client *viya.Client, cfg cliConfig, art
 	} else {
 		result.Warnings = append(result.Warnings, "get job: "+infoErr.Error())
 	}
-	var logInfo viya.JobExecutionLogInfo
-	logInfo, logErr := client.GetJobExecutionJobLogInfo(readCtx, result.JobID)
+	logRecord, logErr := getJobExecutionJobLog(readCtx, client, result.JobID)
+	logInfo := viya.JobExecutionLogInfo{
+		JobID: logRecord.JobID, State: logRecord.State, Location: logRecord.Location,
+		Available: logRecord.Available, Content: logRecord.Content, Reason: logRecord.Reason,
+	}
 	if logErr != nil {
 		result.Warnings = append(result.Warnings, "get log: "+logErr.Error())
 		result.Evidence.Log = newEvidencePart(evidenceMissing)
 		result.Evidence.Log.Error = logErr.Error()
-	} else if logInfo.Available {
-		if contentErr := validateJobExecutionLogContent(logInfo.Content); contentErr != nil {
+	} else if logRecord.Available {
+		if contentErr := validateJobExecutionLogContent(logRecord.Content); contentErr != nil {
 			result.Evidence.Log = newEvidencePart(evidenceMissing)
 			result.Evidence.Log.Error = contentErr.Error()
 			result.Warnings = append(result.Warnings, "job log rejected as non-log content: "+contentErr.Error())
+			logRecord.Available = false
+			logRecord.Reason = contentErr.Error()
+			logRecord.Content = ""
 			logInfo.Available = false
-			logInfo.Reason = contentErr.Error()
+			logInfo.Reason = logRecord.Reason
 			logInfo.Content = ""
 		} else {
 			status := evidenceComplete
-			if strings.TrimSpace(logInfo.Content) == "" {
+			if strings.TrimSpace(logRecord.Content) == "" {
 				status = evidenceEmpty
 			}
-			result.Evidence.Log = evidenceTextPart(logInfo.Content, status, "job-logLocation")
+			result.Evidence.Log = evidenceTextPart(logRecord.Content, status, "job-logLocation")
+			if logRecord.UsedBounded {
+				result.Evidence.Log.Source = "job-logLocation-bounded"
+			}
 		}
 	} else {
 		result.Evidence.Log = newEvidencePart(evidenceMissing)
-		result.Evidence.Log.Error = logInfo.Reason
-		result.Warnings = append(result.Warnings, "job log unavailable: "+logInfo.Reason)
+		result.Evidence.Log.Error = logRecord.Reason
+		result.Warnings = append(result.Warnings, "job log unavailable: "+logRecord.Reason)
 	}
-	result.Diagnostics = mergeDiagnostics(nil, parseSASDiagnostics(logInfo.Content, false), false)
+	result.Diagnostics = mergeDiagnostics(nil, parseSASDiagnostics(logRecord.Content, false), false)
 	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
 	if infoErr == nil && info.Error != nil && info.Error.Message != "" && result.Status == statusSucceeded {
 		result.Status = statusFailed

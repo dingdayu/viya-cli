@@ -204,27 +204,13 @@ func validateBatchNASPathConflicts(manifest *project.Manifest, mounts project.Mo
 	return fmt.Errorf("Batch NAS path conflict: %s", strings.Join(messages, "; "))
 }
 
-func buildBatchProgramPreamble(manifest *project.Manifest, mounts project.MountSet, runID string, outputs []batchNASOutput, logOutput *batchNASOutput) (string, error) {
+func buildBatchProgramPreamble(manifest *project.Manifest, mounts project.MountSet, runID string, outputs []batchNASOutput, logOutput *batchNASOutput, programSource programSourceInfo) (string, error) {
 	if manifest == nil {
 		return "", nil
 	}
-	values := map[string]string{
-		"VIYA_PROJECT_NAME": manifest.Name,
-		"VIYA_RUN_ID":       runID,
-	}
-	for _, storage := range manifest.Storage {
-		if len(manifest.Storage) > 0 {
-			values["VIYA_PROJECT_ROOT"] = manifest.Storage[0].ServerRoot
-			break
-		}
-		_ = storage
-	}
-	for _, raw := range manifest.Raw {
-		location, err := manifest.Resolve(raw.Storage, raw.Path, mounts)
-		if err != nil {
-			return "", fmt.Errorf("resolve raw input %s: %w", raw.Name, err)
-		}
-		values["VIYA_INPUT_"+strings.ToUpper(planOutputKey(raw.Name))] = location.ServerPath
+	values, err := programBindingValues(manifest, mounts, runID, programSource)
+	if err != nil {
+		return "", err
 	}
 	dirs := map[string]struct{}{}
 	for _, output := range outputs {

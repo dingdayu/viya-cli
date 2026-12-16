@@ -25,6 +25,7 @@ const (
 	deliverableIncomplete   = "incomplete"
 	deliverableUnsupported  = "unsupported"
 	deliverableNotRequested = "not_requested"
+	deliverableReference    = "reference"
 )
 
 // deliverableFile records one expected SAS output file. File collection is

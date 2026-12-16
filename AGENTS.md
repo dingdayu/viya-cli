@@ -13,12 +13,19 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
 - `run.go`, `plan_command.go`, `plan_check.go`, `plan_run.go`, `session.go`:
   Compute execution, the versioned compute-plan DAG and paths, and recovery.
   `internal/plan` holds the pure DAG/schema logic; `internal/project` holds the
-  machine-independent project manifest and storage mapping. `compute plan` is
-  distinct from both Studio `.flw` and server-side Job Flow. Job Execution
-  commands are registered in `commands.go`.
-- `batch.go`, `deliverables.go`, `studio.go`, `reports_va.go`, `project_command.go`:
-  Batch file sets and deliverables, Studio export, the `va` Visual Analytics
-  commands, and the `project` manifest check.
+  machine-independent project manifest and storage mapping (including
+  segment-based client↔Pod path resolution). `compute plan` is distinct from
+  both Studio `.flw` and server-side Job Flow. Job Execution commands are
+  registered in `commands.go`.
+- `batch.go`, `batch_log.go`, `batch_nas.go`, `deliverables.go`, `studio.go`,
+  `reports_va.go`, `project_command.go`: Batch file sets, default independent
+  SAS log discovery, `--rem-log-path` v2 semantics, deliverables, Studio export,
+  the `va` Visual Analytics commands, and the `project` manifest check.
+- `program_source.go`, `sdk_adapter.go`, `compute_file_channel.go`: separated
+  local-code/derived-Pod/actual-Pod-read source records and SAS-side binding
+  preambles; optional candidate-SDK typed Batch receipts/versioned requests,
+  bounded Job Execution log reads, and read-only Compute file channel via
+  `go.work` validation without a committed `replace`.
 - `result.go`, `output.go`, `diagnostics.go`, `evidence.go`, `artifacts.go`,
   `artifactdir.go`: result contracts, log diagnostics (`logLine` vs verified
   source lines), and evidence persistence.

@@ -24,24 +24,25 @@ const (
 )
 
 type planOutputResult struct {
-	Name         string `json:"name"`
-	Storage      string `json:"storage"`
-	StorageRoot  string `json:"storageRoot,omitempty"`
-	Path         string `json:"path"`
-	DeclaredPath string `json:"declaredPath,omitempty"`
-	Role         string `json:"role,omitempty"`
-	Verify       string `json:"verify"`
-	Allocation   string `json:"allocation,omitempty"`
-	Status       string `json:"status"`
-	Source       string `json:"source,omitempty"`
-	Verification string `json:"verification,omitempty"`
-	ServerPath   string `json:"serverPath,omitempty"`
-	LocalPath    string `json:"localPath,omitempty"`
-	LocalMapped  bool   `json:"localMapped,omitempty"`
-	HandoffReady bool   `json:"handoffReady,omitempty"`
-	Bytes        int64  `json:"bytes,omitempty"`
-	SHA256       string `json:"sha256,omitempty"`
-	Error        string `json:"error,omitempty"`
+	Name          string `json:"name"`
+	Storage       string `json:"storage"`
+	StorageRoot   string `json:"storageRoot,omitempty"`
+	Path          string `json:"path"`
+	DeclaredPath  string `json:"declaredPath,omitempty"`
+	Role          string `json:"role,omitempty"`
+	Verify        string `json:"verify"`
+	Allocation    string `json:"allocation,omitempty"`
+	Status        string `json:"status"`
+	Source        string `json:"source,omitempty"`
+	Verification  string `json:"verification,omitempty"`
+	ServerPath    string `json:"serverPath,omitempty"`
+	LocalPath     string `json:"localPath,omitempty"`
+	LocalMapped   bool   `json:"localMapped,omitempty"`
+	HandoffReady  bool   `json:"handoffReady,omitempty"`
+	Bytes         int64  `json:"bytes,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+	RecoveredPath string `json:"recoveredPath,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 type planResolvedOutput struct {
@@ -84,6 +85,7 @@ type planTaskResult struct {
 	ProgramServerPath string             `json:"programServerPath,omitempty"`
 	ProgramSHA256     string             `json:"programSha256,omitempty"`
 	ProgramHashSource string             `json:"programHashSource,omitempty"`
+	Source            *programSourceInfo `json:"source,omitempty"`
 	Outputs           []planOutputResult `json:"outputs,omitempty"`
 	BlockedBy         []string           `json:"blockedBy,omitempty"`
 	BlockedInputs     []string           `json:"blockedInputs,omitempty"`
@@ -91,6 +93,7 @@ type planTaskResult struct {
 	Error             string             `json:"error,omitempty"`
 	ErrorCode         string             `json:"errorCode,omitempty"`
 	Phase             string             `json:"phase,omitempty"`
+	RecoveredPath     string             `json:"recoveredPath,omitempty"`
 	Log               string             `json:"log,omitempty"`
 	Listing           string             `json:"listing,omitempty"`
 
@@ -1518,6 +1521,18 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 			macroValues["VIYA_PROJECT_ROOT"] = root
 		}
 	}
+	if result.Source != nil {
+		switch {
+		case result.Source.DerivedPodPath != "":
+			macroValues["VIYA_PROGRAM_PATH"] = result.Source.DerivedPodPath
+			macroValues["VIYA_PROGRAM_DIR"] = result.Source.DerivedPodDir
+			macroValues["VIYA_PROGRAM_FILE"] = path.Base(result.Source.DerivedPodPath)
+		case result.Source.ActualPodReadSource == "storage-reference" && result.Source.ActualPodReadPath != "":
+			macroValues["VIYA_PROGRAM_PATH"] = result.Source.ActualPodReadPath
+			macroValues["VIYA_PROGRAM_DIR"] = path.Dir(result.Source.ActualPodReadPath)
+			macroValues["VIYA_PROGRAM_FILE"] = path.Base(result.Source.ActualPodReadPath)
+		}
+	}
 	// Deterministic per-output bindings. VIYA_OUTPUT_DIR is only set when all
 	// declared outputs share one effective directory; multiple directories get
 	// explicit per-output variables instead of silently binding the first.
@@ -1555,7 +1570,7 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 	for name, serverPath := range inputPaths {
 		macroValues["VIYA_INPUT_"+strings.ToUpper(name)] = serverPath
 	}
-	preamble, err := buildPlanPreamble(macroValues)
+	preamble, err := buildSASBindingPreamble(macroValues, planBindingResetNames(r.loaded))
 	if err != nil {
 		result.Status = statusFailed
 		result.ExecutionStatus = statusFailed
@@ -1567,6 +1582,12 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 	code = preamble + "\n" + code
 	if probeSnippet != "" {
 		code = code + "\n" + probeSnippet
+	}
+	for name, value := range macroValues {
+		variables[name] = value
+	}
+	if result.Source != nil {
+		result.Source.SubmittedCodeSHA256 = sha256Hex(strings.Join(splitCodeLines(code), "\n"))
 	}
 	result.ProgramText = code
 
@@ -1771,7 +1792,7 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 	}
 
 	probeResults := parseExistenceProbes(result.LogText, probes, result.Evidence.Log.Status == evidenceComplete)
-	result.Outputs = r.verifyOutputs(task, result.JobID, probeResults)
+	result.Outputs = r.verifyOutputs(task, result.Session, result.JobID, probeResults)
 	failedOutputs := false
 	allVerified := true
 	anyReference := false
@@ -1883,6 +1904,12 @@ func updatePlanRecordTask(record *runRecord, result planTaskResult) {
 		entry.SYSCC = result.SYSCC
 		entry.ErrorCode = result.ErrorCode
 		entry.Error = result.Error
+		if result.Source != nil {
+			sourceCopy := *result.Source
+			entry.Source = &sourceCopy
+		} else {
+			entry.Source = nil
+		}
 		for _, output := range result.Outputs {
 			found := false
 			for outIndex := range entry.Outputs {
@@ -2062,23 +2089,45 @@ func (r *planRunner) inputPaths(task plan.Task) (map[string]string, error) {
 	return paths, nil
 }
 
-// buildPlanPreamble binds only macro variables. It does not rewrite program
-// logic or duplicate a program's own libname/%include initialization.
+// buildPlanPreamble binds only macro variables and clears standard per-run
+// variables that are not bound in this call so a reused session cannot keep a
+// stale path. It never emits _SASPROGRAMFILE or rewrites program logic.
 func buildPlanPreamble(values map[string]string) (string, error) {
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var builder strings.Builder
+	return buildSASBindingPreamble(values, standardViyaBindingNames())
+}
+
+// planBindingResetNames covers every CLI-owned binding used by any task in the
+// plan (standard names, per-output keys, input keys) so a shared session never
+// carries a previous task's binding into the next task.
+func planBindingResetNames(loaded plan.Plan) []string {
+	names := append([]string(nil), standardViyaBindingNames()...)
+	seen := map[string]struct{}{}
 	for _, name := range names {
-		value := values[name]
-		if strings.ContainsAny(value, ";\r\n") {
-			return "", fmt.Errorf("macro variable %s contains a semicolon or newline; refusing to build an unsafe %slet preamble", name, "%")
-		}
-		fmt.Fprintf(&builder, "%%let %s=%%nrstr(%s);\n", name, value)
+		seen[name] = struct{}{}
 	}
-	return builder.String(), nil
+	add := func(name string) {
+		if _, ok := seen[name]; !ok {
+			seen[name] = struct{}{}
+			names = append(names, name)
+		}
+	}
+	for _, task := range loaded.Tasks {
+		for _, output := range task.Outputs {
+			key := planOutputKey(output.Name)
+			add("VIYA_OUTPUT_DIR_" + key)
+			add("VIYA_OUTPUT_PATH_" + key)
+			add("VIYA_OUTPUT_FILE_" + key)
+		}
+		for _, input := range task.Inputs {
+			add("VIYA_INPUT_" + strings.ToUpper(input.Name))
+		}
+		for name := range task.Variables {
+			if strings.HasPrefix(strings.ToUpper(name), "VIYA_") {
+				add(name)
+			}
+		}
+	}
+	return names
 }
 
 func taskDisplayName(task plan.Task) string {
@@ -2134,7 +2183,19 @@ func (r *planRunner) programForTask(task plan.Task, result *planTaskResult) (str
 		summary.File = programPath
 		summary.SHA256 = sha256HexBytes(content)
 		summary.HashSource = "local-file"
+		summary.LocalFileSHA256 = summary.SHA256
+		sourceInfo, sourceErr := newProgramSource("", programPath, string(content), string(content), r.manifest, r.mounts)
+		if sourceErr != nil {
+			return "", summary, sourceErr
+		}
+		setProgramActualPodRead(&sourceInfo, "compute-job-code", "")
+		summary.DerivedPodPath = sourceInfo.DerivedPodPath
+		summary.DerivedPodDir = sourceInfo.DerivedPodDir
+		summary.DerivedPodStatus = sourceInfo.DerivedPodStatus
+		summary.DerivedPodError = sourceInfo.DerivedPodError
+		summary.ActualPodRead = sourceInfo.ActualPodReadSource
 		result.ProgramFile = programPath
+		result.Source = &sourceInfo
 		return string(content), summary, nil
 	}
 
@@ -2158,13 +2219,22 @@ func (r *planRunner) programForTask(task plan.Task, result *planTaskResult) (str
 			result.Warnings = append(result.Warnings, "local mount program could not be hashed: "+verifyErr.Error())
 		}
 	}
+	sourceInfo := programSourceInfo{
+		Kind:                "storage-reference",
+		DerivedPodStatus:    "not_applicable",
+		ActualPodReadSource: "storage-reference",
+		ActualPodReadPath:   location.ServerPath,
+		HashSource:          summary.HashSource,
+	}
+	result.Source = &sourceInfo
+	summary.ActualPodRead = sourceInfo.ActualPodReadSource
 	// The gateway receives a reference, not the program body. Never pretend
 	// the reference has a verified remote hash.
 	code := fmt.Sprintf("%%include %s;", sasStringLiteral(location.ServerPath))
 	return code, summary, nil
 }
 
-func (r *planRunner) verifyOutputs(task plan.Task, jobID string, probeResults map[string]existenceProbeResult) []planOutputResult {
+func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID string, probeResults map[string]existenceProbeResult) []planOutputResult {
 	results := make([]planOutputResult, 0, len(task.Outputs))
 	resolvedMap := r.outputs[task.ID]
 	for _, output := range task.Outputs {
@@ -2304,10 +2374,41 @@ func (r *planRunner) verifyOutputs(task plan.Task, jobID string, probeResults ma
 			results = append(results, entry)
 		case plan.VerifyBytes:
 			if !resolved.LocalMapped {
+				if sessionID != "" && sdkSupportsComputeFileRead(r.client) {
+					readCtx, cancelRead := context.WithTimeout(context.Background(), 2*time.Minute)
+					content, readErr := readComputeFileViaSession(readCtx, r.client, sessionID, resolved.ServerPath, maxComputeFileReadBytes)
+					cancelRead()
+					if readErr != nil {
+						entry.Status = deliverableUnreadable
+						entry.Source = "compute-file-session"
+						entry.Verification = "compute-file-read-failed"
+						entry.Error = readErr.Error()
+						results = append(results, entry)
+						continue
+					}
+					if formatErr := validateComputeFileFormat(firstNonEmpty(resolved.Path, output.Name), content.Content, content.ContentType); formatErr != nil {
+						entry.Status = deliverableInvalid
+						entry.Source = "compute-file-session"
+						entry.Verification = "compute-file-format-invalid"
+						entry.Error = formatErr.Error()
+						entry.Bytes = content.Bytes
+						entry.SHA256 = content.SHA256
+						results = append(results, entry)
+						continue
+					}
+					entry.Status = planDeliverableVerified
+					entry.Source = "compute-file-session"
+					entry.Verification = "compute-file-sha256-and-format"
+					entry.HandoffReady = true
+					entry.Bytes = content.Bytes
+					entry.SHA256 = content.SHA256
+					results = append(results, entry)
+					continue
+				}
 				entry.Status = deliverableUnsupported
 				entry.Source = "remote-reference"
 				entry.Verification = "reference-only"
-				entry.Error = "storage is not mapped on this machine; bytes cannot be verified"
+				entry.Error = "storage is not mapped on this machine and no Compute file read channel is available; bytes cannot be verified"
 				results = append(results, entry)
 				continue
 			}

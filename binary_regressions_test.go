@@ -119,6 +119,8 @@ func TestBinaryBatchCollectionRejectsInvalidAndTimedOutFiles(t *testing.T) {
 					_, _ = w.Write([]byte(`{"id":"job-1","state":"running"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/job-1":
 					_, _ = w.Write([]byte(`{"id":"job-1","fileSetId":"fs-1","state":"completed","returnCode":0}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files":
+					_, _ = w.Write([]byte(`{"count":0,"items":[]}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/ae.rtf":
 					w.Header().Set("Content-Type", tc.mediaType)
 					if tc.contentRange != "" {

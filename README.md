@@ -182,52 +182,75 @@ they are not a tamper-proof audit system or a regulatory release approval.
 
 ```bash
 viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
-  --artifact-dir ./artifacts/tlf-001 --log-file program.log \
+  --artifact-dir ./artifacts/tlf-001 \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
 Formal Batch delivery is distinct from an ordinary download. When expected
 files (`--expect-file` or `--expect-nas`) are declared, the run is a formal
 delivery: the CLI verifies that the Batch job record's `fileSetId` matches the
-file set it created, preserves the independent SAS log (`--log-file`,
-`--log-nas`, or the job record's `logFile`), and validates every required file
-(non-empty; complete PDF/RTF signatures; name/size/SHA-256). STDOUT/STDERR are
-not a substitute for the SAS log. If the association is unverified, the log is
-missing, or any expected file is missing/unreadable/invalid, the result fails
-with the accurate stage and the self-created file set is kept. Duplicate names,
-invalid names, and `--expect-file`/`--log-file` without `--artifact-dir` are
-rejected before submission.
+file set it created, discovers and preserves the independent SAS log that Batch
+naturally produces, and validates every required file (non-empty; complete
+PDF/RTF signatures; name/size/SHA-256). Log discovery uses verified server
+metadata: the job record's `logFile` when present, otherwise a unique `.log`
+member in the Batch file set (the expected `<program>.log` is preferred). An
+ambiguous or missing log fails formal delivery and keeps the self-created file
+set. `logDiscovery` records `selected`, `reference_only`, `missing`, or
+`ambiguous`, the channel, candidates, and whether bytes were verified.
+STDOUT/STDERR are not a substitute for the SAS log. If the association is
+unverified, the log is missing/ambiguous, or any expected file is
+missing/unreadable/invalid, the result fails with the accurate stage and the
+file set is kept. Duplicate names, invalid names, and `--expect-file` without
+`--artifact-dir` are rejected before submission.
 
-`batch run` creates the file set, uploads the program, submits a Batch REST v1
-request, and records a run record before any remote resource is created. Before
-the job POST it persists `submissionStatus=submitting`; a pre-POST write failure
-prevents the POST, and a process killed after the server received the POST
-leaves `submitting`, which read-only recovery reports conservatively as
-`submission_unknown` without guessing or retrying. An explicit 4xx rejection is
-`submission_rejected`; a lost response or timeout is never treated as
-`not_submitted`. `manifest.json`, checkpoints, and `result.json` record the
-actual created `fileSetId` and `jobId`. Timeout/cancellation is a local wait
-stop, not proof of remote cancellation.
-The CLI does not switch adapters or backends after a failure: `--batch-adapter`
-accepts only the verified SDK `rest-v1` adapter, and starting a program from a
-NAS path is rejected as unsupported by that SDK request. Whether the target
-Batch version places `logFile`/`listFile`/`outputDir` in the file set is a
-deployment acceptance item.
+`batch run` creates the file set, uploads the program, submits a Batch request,
+and records a run record before any remote resource is created. The default
+request is Batch REST v1; `--batch-adapter auto` selects v1 unless a v2-native
+field is used, while `rest-v1`/`rest-v2` are explicit. v1 requests never carry
+non-empty v2-only fields; `auto`/`rest-v2` use Batch v2 for `--rem-log-path`,
+`--list-file`, and `--output-dir`. Before the job POST the run record persists
+`submissionStatus=submitting`; a pre-POST write failure prevents the POST, and a
+process killed after the server received the POST leaves `submitting`, which
+read-only recovery reports conservatively as `submission_unknown` without
+guessing or retrying. An explicit 4xx rejection is `submission_rejected`; a
+lost response or timeout is never treated as `not_submitted`. `manifest.json`,
+checkpoints, and `result.json` record the actual created `fileSetId` and
+`jobId`. Timeout/cancellation is a local wait stop, not proof of remote
+cancellation. The CLI never switches adapters or backends after a failure.
+
+`--rem-log-path` is the only public Batch-native log write-path option. An
+absolute Pod path such as `/pubdata/project/.../program.log` is accepted without
+a project mount (no local mapping is required to submit); bytes are collected
+only through a mapped project storage or another verified channel, otherwise the
+result records an explicit `reference` only. A bare filename such as
+`program.log` is relative to the remote Batch output directory (`--output-dir`
+when given) and does not by itself promise the log appears in the file set.
+The old run-side log-file override and public NAS log options were removed from
+the new surfaces; historical run records with NAS log references still recover
+read-only with `recover`. `--list-file` and `--output-dir` are Batch v2 native remote
+placement fields; their actual pod placement and permissions remain deployment
+acceptance items. When the CLI is built against the candidate SDK through a
+temporary `go.work`, strict versioned request media types, typed submission
+receipts, and bounded Compute file reads are used automatically; the repository
+keeps `go-viya v1.1.0` without a committed `replace`.
 
 `batch run --project examples/project.yaml --mount shared=/mnt/...` reuses the
 project's `runs.batch` context defaults, binds declared Raw snapshots as
-SAS-side `VIYA_INPUT_<RAW>` paths (never uploads raw data), and supports mixing
-destinations explicitly: program by file set (or explicit unsupported NAS
-program flag), Raw left on NAS, TFL via file set (`--expect-file`) or NAS
-(`--expect-nas storage:path`), SAS log via file set (`--log-file`) or NAS
-(`--log-nas storage:path`). NAS outputs and SAS logs are resolved through the
-same project manifest and a per-run isolated directory; nested storage aliases,
-local mount aliases, log/output collisions, declared prefixes, and outputs
-overwriting project programs/macros/raw/shells are rejected in offline preflight.
-NAS program direct start, Batch v2 remote `logFile`/`listFile`/`outputDir`
-placement, and no-mount byte reading are not enabled until verified against the
-pinned SDK and target deployment; reference-only debugging remains separate
-from formal delivery and never switches adapters or resubmits on failure.
+SAS-side `VIYA_INPUT_<RAW>` paths (never uploads raw data), and binds per-run
+SAS-side `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR` (plus `VIYA_PROJECT_ROOT` and
+output bindings) only from segment-based client-to-Pod resolution through an
+explicit mount. Git-checkout or stdin programs still receive SAS-side
+project/input bindings but never a guessed Pod program path or local client
+path. The CLI does not override `_SASPROGRAMFILE` or run arbitrary autoexec.
+Program source records keep the locally submitted code hash, any derived Pod
+path, and the actual Pod-read source/file-set member separate; a derived path or
+preflight existence is not byte verification. Existing `.sas` files retain their
+own path initialization and `%include` logic. Destinations mix file set
+(`--expect-file`) and NAS (`--expect-nas storage:path`); NAS outputs use the
+project manifest and a per-run isolated directory. Nested storage aliases, local
+mount aliases, log/output collisions, declared prefixes, and outputs overwriting
+project programs/macros/raw/shells are rejected in offline preflight. NAS
+program direct start is still rejected.
 
 To recover a formal collection after a local timeout without resubmitting:
 
@@ -239,18 +262,20 @@ viya-cli batch collect --file-set fs-123 --job job-123 \
 ```
 
 `batch collect` only reads the job record and file set; it never creates a job,
-deletes a file set, or claims the original run succeeded. Formal collection
-requires a recorded job ID whose `fileSetId` matches `--file-set`, an
-independent SAS log, and all expected files; a mismatch is rejected before any
-download, and missing association/log/download keeps the status non-zero.
-`--download-only` performs an ordinary download without claiming a verified
-job association or formal SAS log. `--expect-nas`/`--log-nas` use a project
-manifest and local mount; without a mount they are reference-only and do not
-pass formal delivery. Prefer starting recovery from the persisted run record
-with `viya-cli recover --run-record <artifact-dir>` (below). The by-ID
-`session evidence`, `job status/log`, and `batch collect` commands remain
-manual entry points; unlike `recover`, they are not bound to the original
-environment identity.
+deletes a file set, or claims the original run succeeded. `--log-file` selects
+an existing file name inside the Batch file set only (never a Pod/NAS path or a
+write request); when omitted, a job-record `logFile` may select the log. Formal
+collection requires a recorded job ID whose `fileSetId` matches `--file-set`, a
+byte-verified independent SAS log, and all expected files; a mismatch is
+rejected before any download, and missing/ambiguous association/log/download
+keeps the status non-zero. `--download-only` performs an ordinary download
+without claiming a verified job association or formal SAS log.
+`--expect-nas` uses a project manifest and local mount; without a mount it is
+reference-only and does not pass formal delivery. Prefer starting recovery from
+the persisted run record with `viya-cli recover --run-record <artifact-dir>`
+(below). The by-ID `session evidence`, `job status/log`, and `batch collect`
+commands remain manual entry points; unlike `recover`, they are not bound to the
+original environment identity.
 ## Shared project and NAS paths
 
 `examples/project.yaml` is a versioned clinical project manifest
@@ -270,9 +295,16 @@ The same project has different local views:
 
 `VIYA_CLI_STORAGE_MOUNTS="shared=/mnt/...,tfl=/mnt/..."` and
 `VIYA_CLI_MOUNT_SHARED` provide the same machine configuration without flags.
-Mappings are matched by storage name and relative path segment; the CLI never
-guesses that `/pubdata` exists locally. Mount roots are boundaries: `..`,
-Windows drive/UNC project paths, and symlinks that escape a mount are rejected.
+`run`, `compute plan`, and `batch` share a segment-based client↔Pod resolver:
+Windows drive/SMB, UNC, and Linux NFS mount roots are matched by whole path
+segments with case rules for Windows/UNC, preserving spaces, `+`, and non-ASCII
+characters; nested roots use the consistent longest match, sibling boundaries
+and escaping symlinks are rejected, and overlapping inconsistent aliases are
+reported as conflicts. The CLI never guesses that `/pubdata` exists locally.
+Storage-relative manifest paths still reject absolute, drive, UNC, and escaping
+`..` forms. Source records keep local submitted code/hash, derived Pod path, and
+actual Pod-read source separate; a derived path or preflight existence check is
+not Pod byte verification.
 
 Path conflicts are checked after resolving project storage roots and mounts to
 the actual SAS-side path (and the local path when mapped), not just by
@@ -291,10 +323,15 @@ resolved path. A rerun creates a new path; recovery reads the recorded old path.
 Fixed/external paths must be declared explicitly with `allocation: fixed` and
 `verify: reference`; the CLI does not rewrite the SAS body and records them as
 references rather than claiming this run produced the file. Temporary programs
-receive only SAS-side bindings (`VIYA_PROJECT_ROOT`, `VIYA_INPUT_<NAME>`, and
-per-output `VIYA_OUTPUT_DIR_<KEY>`/`VIYA_OUTPUT_PATH_<KEY>`/`VIYA_OUTPUT_FILE_<KEY>`;
-`VIYA_OUTPUT_DIR` is set only when all outputs share one directory). No Windows
-drive, UNC, or local path is injected into SAS code.
+receive only SAS-side bindings (`VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR` when
+derived from an explicit mount or storage reference, `VIYA_PROJECT_ROOT`,
+`VIYA_INPUT_<NAME>`, and per-output
+`VIYA_OUTPUT_DIR_<KEY>`/`VIYA_OUTPUT_PATH_<KEY>`/`VIYA_OUTPUT_FILE_<KEY>`;
+`VIYA_OUTPUT_DIR` is set only when all outputs share one directory). Reused
+sessions explicitly clear stale CLI-owned bindings when a value is not
+applicable; `_SASPROGRAMFILE` is never overridden and no autoexec runs. Git
+checkout or stdin programs still receive SAS-side project/input bindings but no
+injected client path. No Windows drive, UNC, or local path enters SAS code.
 
 `viya-cli project check --file examples/project.yaml -o json` validates the
 manifest offline and reports mapped and unmapped storages. Remote path
@@ -364,11 +401,14 @@ rather than guessed. A local wait stop keeps submitted job IDs and sessions and
 never resubmits automatically. A submission that returns no job ID is
 `submission_unknown`, also keeping its session.
 
-Batch remains a separate execution path. The verified SDK adapter sends Batch
-REST version 1 and cannot start a NAS program directly; file-set and NAS
-destination combinations are explicit as described above. The target Batch
-version's `logFile`/`listFile`/`outputDir` placement and permissions remain
-deployment acceptance items.
+Batch remains a separate execution path. Requests default to Batch REST v1;
+`--batch-adapter auto` switches to v2 only when `--rem-log-path`, `--list-file`,
+or `--output-dir` is supplied, while `rest-v1`/`rest-v2` are explicit and v1
+never carries non-empty v2 fields. Starting a NAS program directly is not
+supported. When linked to the candidate SDK through a temporary `go.work`, the
+CLI uses strict versioned media types and typed submission receipts; the target
+Batch version's `logFile`/`listFile`/`outputDir` placement and permissions
+remain deployment acceptance items.
 ## Studio flows and code review
 
 ```bash
@@ -538,10 +578,21 @@ provenance.
   log/listing, including on failure; JSON includes raw text only with
   `--include-output`.
 - `batch run` JSON no longer includes STDOUT/STDERR by default. Formal Batch
-  delivery (declared expected files) now requires a verified job/file-set
-  association and an independent SAS log; use `--download-only` on
-  `batch collect` for an ordinary download. Use `recover --run-record` to
-  recover from persisted IDs without resubmitting.
+  delivery (declared expected files) requires a verified job/file-set
+  association and a byte-verified independent SAS log discovered from job/file
+  set metadata; `--rem-log-path` is the only public Batch-native log path option
+  (absolute Pod path or bare remote-output-dir filename). Run-side log overrides
+  and public NAS log options were removed from new surfaces; historical records
+  with NAS log references still recover read-only. `batch collect --log-file`
+  only selects an existing file-set log. Use `--download-only` for an ordinary
+  download and `recover --run-record` for persisted-ID recovery without
+  resubmitting.
+- `run`, `compute plan`, and `batch` accept `--project`/`--mount` for
+  segment-based client-to-Pod path bindings. Per-run SAS-side program path/dir
+  variables are refreshed (cleared when not applicable) on reused sessions;
+  `_SASPROGRAMFILE` is never overridden and local paths are never injected into
+  SAS code. Result `source` separates local code/hash, derived Pod path, and
+  actual Pod-read source/file-set member.
 - CLI-managed plan outputs are placed in a per-run directory under the
   declared path; declared templates are not written directly. Use
   `allocation: fixed` + `verify: reference` for externally managed fixed paths.
@@ -571,12 +622,12 @@ must still be verified on the target SAS Viya version, license, and permissions:
 | Official `sas-viya` cache | Tolerant parser, profiles, expiry, read-only, mismatch tests | Exact path/format for the installed official CLI version |
 | Compute context/session | Priority, ambiguity, pair checks, session reuse | Whether the deployment exposes a session→context link |
 | Compute log/listing | Typed line types, paging, fallback, empty/missing/partial, duplicate/misaligned/short/interrupted pages | Media types and paging behavior of the target Compute version |
-| Job Execution | Request submit, request-version snapshot, state update, `logLocation`, same-origin, bounded wait failure, conservative HTML/JSON error-log rejection | Provider log media type and async behavior; ambiguous non-HTML logs cannot be proven SAS logs because the pinned SDK does not expose media type |
-| Batch | Return-code presence, formal expected file/log/association checks, timeout keep, checkpoint IDs, response-loss no-retry, `batch collect` recovery, project/NAS path resolution (mocked) | REST v1 request version and `logFile`/`listFile`/`outputDir` placement, lockdown/permissions, NAS program start support, uploaded program / NAS Raw read / NAS TFL write / independent SAS log in file set mixed handoff |
-| Compute plan | Offline resolved server/local path conflicts, run-ID output isolation, fixed-reference semantics, DAG input gating, strict existence-marker parsing, session cleanup keep/decision, SYSCC=4 warning, `--include-output` | Real Compute session limits, media types, in-pod existence probe behavior, Windows SMB vs Linux NFS same snapshot and read-only recovery |
-| Project/NAS mapping and discovery | Segment mapping, no-mount reference, Windows drive/UNC rejection, symlink boundary, row-free CSV/XLSX discovery | Actual SMB/NFS mount semantics, Windows case behavior, SAS `sas7bdat` probe on authorized environment |
-| Run records and recovery | Pre-POST `submitting` persistence, rejected vs unknown, process kill after POST, durable IDs, missing-endpoint/wrong-backend zero-request validation, running vs failed-complete recovery, SYSCC/policy reuse and legacy no-QC fabrication, per-node log/listing persistence and `--include-output`, NAS original-hash comparison/first-read distinction, artifact write failure | Recovery against real retained sessions/file sets and target endpoint identity |
-| Result contract | JSON schema for run/plan/Batch/job/recover/project and actual mocked outputs validated; preflight error JSON | Any deployment-specific additional media/error fields |
+| Job Execution | Request submit, request-version snapshot, state update, `logLocation`, same-origin, bounded wait failure, conservative HTML/JSON error-log rejection; candidate SDK bounded media-type/status reads under temporary `go.work` | Provider log media type and async behavior at the target version; pinned SDK v1.1.0 still lacks media-type metadata |
+| Batch | Return-code presence, default independent SAS log discovery, missing/ambiguous formal failure with kept file set, `--rem-log-path` absolute/bare semantics and mapped/reference collection, v1/v2 field separation, adapter preflight rejection, hidden legacy NAS flag plus historical recovery, `batch collect --log-file` selection only, timeout keep, checkpoint IDs, response-loss no-retry, project/NAS path resolution (mocked) | Batch REST v1/v2 native `logFile`/`listFile`/`outputDir` placement, lockdown/permissions, default file-set log layout, mapped Pod log collection, NAS program start support, uploaded program / NAS Raw read / NAS TFL write / independent SAS log mixed handoff |
+| Compute plan | Offline resolved server/local path conflicts, run-ID output isolation, fixed-reference semantics, DAG input gating, strict existence-marker parsing, session cleanup keep/decision, SYSCC=4 warning, `--include-output`, shared program path/dir bindings with stale resets, candidate-SDK no-mount Compute file verification | Real Compute session limits, media types, in-pod existence probe behavior, Compute file API availability/lockdown, Windows SMB vs Linux NFS same snapshot and read-only recovery |
+| Project/NAS mapping and discovery | Segment-based client↔Pod mapping for Windows drive/UNC/Linux NFS, nested roots, boundaries, symlinks, spaces/`+`/non-ASCII, conflicts, no-mount reference, row-free CSV/XLSX discovery | Actual SMB/NFS mount semantics, Windows case behavior, SAS `sas7bdat` probe on authorized environment |
+| Run records and recovery | Pre-POST `submitting` persistence, rejected vs unknown, process kill after POST, durable IDs, missing-endpoint/wrong-backend zero-request validation, running vs failed-complete recovery, SYSCC/policy reuse and legacy no-QC fabrication, per-node log/listing persistence and `--include-output`, NAS original-hash comparison/first-read distinction, artifact write failure, legacy NAS-log Record recovery, candidate-SDK Compute file read/recovery | Recovery against real retained sessions/file sets and target endpoint identity |
+| Result contract | JSON schema for run/plan/Batch/job/recover/project and actual mocked outputs validated, including `source`, `logDiscovery`, `reference`/`ambiguous` evidence and `recoveredPath`; preflight error JSON | Any deployment-specific additional media/error fields |
 | Synthetic study | Actual CSV/XLSX snapshots, expected cells, SAP 4 subjects/8 visits, SAS `qc.sas` independently recomputes table denominators and listing cells from raw snapshots and compares actual cells; Go expected-file checks are auxiliary | Real SAS execution of the ODS and QC programs (including tampered denominator/visit/missing-value negative runs), visual review of ODS output, comparison with official `sas-viya` on the same synthetic task |
 | Windows | CI build/vet/test plus path/mount unit tests | Native install and a mounted-drive plan run (deployment matrix; local cross-build is not native CI) |
 | Studio code export | Request/response contract, empty-code refusal, no execution | `getGeneratedCode` availability, path semantics, reading-session side effects |
@@ -636,7 +687,7 @@ viya-cli recover --run-record ./artifacts/tfl-plan-001 \
 
 # 8. Formal Batch delivery must preserve the independent SAS log too
 viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
-  --artifact-dir ./artifacts/tlf-001 --log-file output/program.log \
+  --artifact-dir ./artifacts/tlf-001 \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
