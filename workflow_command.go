@@ -2,9 +2,12 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/dingdayu/viya-cli/internal/plan"
+	"github.com/dingdayu/viya-cli/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -66,7 +69,7 @@ func newWorkflowCheckCommand(ioStreams cliIO, opts *computeOptions) *cobra.Comma
 		RunE: func(cmd *cobra.Command, args []string) error {
 			failCheck := func(code, phase string, err error) error {
 				result := planCheckResult{
-					SchemaVersion: cliResultSchemaVersion, Kind: plan.KindWorkflow, Version: plan.Version,
+					SchemaVersion: cliResultSchemaVersion, Kind: plan.Kind, Version: plan.Version,
 					File: flags.file, OK: false,
 					Graph:    plan.Graph{Order: []string{}, Levels: [][]string{}, Edges: []plan.Edge{}},
 					Sessions: []planSessionSummary{}, Tasks: []planTaskSummary{},
@@ -102,7 +105,7 @@ func newWorkflowCheckCommand(ioStreams cliIO, opts *computeOptions) *cobra.Comma
 			}
 			result, _, _, _, err := checkPlan(planCheckOptions{
 				file: flags.file, mounts: mounts, qc: flags.qc,
-				maxParallel: flags.maxParallel, workflow: true, target: flags.target,
+				maxParallel: flags.maxParallel, target: flags.target,
 			})
 			if err != nil {
 				return failCheck("usage.invalid_workflow", "usage", err)
@@ -130,7 +133,7 @@ func newWorkflowCheckCommand(ioStreams cliIO, opts *computeOptions) *cobra.Comma
 
 func newWorkflowRunCommand(ioStreams cliIO, opts *computeOptions) *cobra.Command {
 	flags := &workflowFlags{}
-	runOpts := &planRunOptions{workflow: true}
+	runOpts := &planRunOptions{}
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Run a workflow and collect verified delivery evidence",
@@ -149,7 +152,7 @@ runs cannot share stale evidence. Use --artifact-dir to choose a new directory.`
 		RunE: func(cmd *cobra.Command, args []string) error {
 			failRun := func(code, phase string, err error) error {
 				result := planRunResult{
-					SchemaVersion: cliResultSchemaVersion, Kind: plan.KindWorkflow, File: flags.file,
+					SchemaVersion: cliResultSchemaVersion, Kind: plan.Kind, File: flags.file,
 					OK: false, Tasks: []planTaskResult{},
 					QC:               qcSummary{Policy: qcPolicyErrors, Status: qcNotRun},
 					Deliverables:     newDeliverableBundle(),
@@ -190,4 +193,50 @@ runs cannot share stale evidence. Use --artifact-dir to choose a new directory.`
 	flags.addCommon(cmd)
 	cmd.Flags().StringVar(&flags.artifactDir, "artifact-dir", "", "New directory for the workflow, result, manifest, and per-step evidence")
 	return cmd
+}
+
+func validateQCValue(value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "off", "errors", "warnings", "strict":
+		return nil
+	default:
+		return fmt.Errorf("unsupported --qc policy %q; use off, errors, warnings, or strict", value)
+	}
+}
+
+// parseStorageMounts combines repeatable flags, the comma-separated
+// VIYA_CLI_STORAGE_MOUNTS value, and per-storage VIYA_CLI_MOUNT_<NAME>
+// environment variables. Mounts are machine configuration; they are never
+// written to the project manifest.
+func parseStorageMounts(flagValues []string) ([]project.Mount, error) {
+	values := append([]string(nil), flagValues...)
+	if raw := strings.TrimSpace(os.Getenv("VIYA_CLI_STORAGE_MOUNTS")); raw != "" {
+		values = append(values, strings.Split(raw, ",")...)
+	}
+	for _, entry := range os.Environ() {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok || !strings.HasPrefix(name, "VIYA_CLI_MOUNT_") {
+			continue
+		}
+		storage := strings.ToLower(strings.TrimPrefix(name, "VIYA_CLI_MOUNT_"))
+		values = append(values, storage+"="+value)
+	}
+	var mounts []project.Mount
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		storage, root, ok := strings.Cut(value, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid --mount %q; use storage=/absolute/local/path", value)
+		}
+		storage = strings.TrimSpace(storage)
+		root = strings.TrimSpace(root)
+		if storage == "" || root == "" {
+			return nil, fmt.Errorf("invalid --mount %q; storage and local path are required", value)
+		}
+		mounts = append(mounts, project.Mount{Storage: storage, LocalRoot: root})
+	}
+	return mounts, nil
 }

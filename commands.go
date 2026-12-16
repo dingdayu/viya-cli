@@ -22,9 +22,9 @@ func newRootCommand(ioStreams cliIO) *cobra.Command {
 		SilenceErrors: true,
 		Long: `viya-cli runs SAS programs on SAS Viya for clinical statistical programming.
 
-It supports Compute execution, single-file workflows, versioned compute-plan
-DAGs, project/NAS path resolution, deployed Studio flow requests, Batch ODS
-delivery, and approved Visual Analytics reports. Results separate execution, QC, evidence, and
+It supports Compute execution, single-file SAS workflows, project/NAS path
+resolution, deployed Studio flow requests, Batch ODS delivery, and approved
+Visual Analytics reports. Results separate execution, QC, evidence, and
 deliverables.
 
 Authentication comes from flags, environment variables, or a read-only official

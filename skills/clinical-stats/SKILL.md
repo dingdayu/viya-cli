@@ -1,6 +1,6 @@
 ---
 name: clinical-stats
-description: Run, diagnose, and collect evidence for SAS clinical statistical programs on SAS Viya with viya-cli. Use for Compute runs, single-file workflows, versioned compute-plan DAGs, deployed Studio flow jobs, ODS TLF delivery, and approved Visual Analytics report templates.
+description: Run, diagnose, and collect evidence for SAS clinical statistical programs on SAS Viya with viya-cli. Use for Compute runs, single-file SAS workflows (the only public multi-step orchestrator), deployed Studio flow jobs, ODS TLF delivery, and approved Visual Analytics report templates.
 ---
 
 # Clinical Statistics with viya-cli
@@ -24,7 +24,7 @@ for signed release verification or a trusted source build.
    and `viya-cli compute contexts --profile clinical -o json`, substituting
    the confirmed profile. A verified identity does not grant permission to run.
 3. Preview the exact action: source, context, input and output locations, and
-   whether it writes or can start a job. Use `compute plan check` or `va plan`
+   whether it writes or can start a job. Use `workflow check` or `va plan`
    for local preflight when applicable. A passing check does not verify the
    target deployment or authorize submission. Obtain approval for the scope of
    live execution and confirm unexpected remote writes, uploads, or deletions.
@@ -45,8 +45,7 @@ files without `--force`.
 | Need | Command | Notes |
 | --- | --- | --- |
 | Run one SAS program now | `run` | Synchronous Compute, log diagnostics, QC gate, artifacts |
-| Deliver one reviewed set of SAS steps | `workflow check` / `workflow run` | Single-file workflow; one Compute job per step; optional `--target` subset |
-| Run several Git-managed SAS steps | `compute plan run` | Preserved versioned DAG; explicit `needs` only, one Compute job per task |
+| Deliver one reviewed set of SAS steps | `workflow check` / `workflow run` | Only public multi-step SAS orchestrator; one versioned file, one Compute job per step, optional `--target` subset |
 | Inspect a project/NAS mapping | `project check` | Offline manifest and storage resolution |
 | Submit ad hoc asynchronous code | `job submit` | Job Execution service; accepted is not completed |
 | Run an already deployed Studio flow | `job execute --request-id <id>` | Uses the deployed job request; never resubmits code |
@@ -58,10 +57,9 @@ files without `--force`.
 | Create an approved report | `va plan` then `va create` | Template derivation with changeData |
 | Render a report | `va preview` | PNG/PDF; async is reported as pending |
 
-Do not treat these commands as interchangeable. `run`, `workflow run`, and
-`compute plan run` use Compute sessions; `job` uses Job Execution; `batch` uses
-a Batch context and a file set; `va` writes SAS Visual Analytics reports, not
-ODS TLF files.
+Do not treat these commands as interchangeable. `run` and `workflow run` use
+Compute sessions; `job` uses Job Execution; `batch` uses a Batch context and a
+file set; `va` writes SAS Visual Analytics reports, not ODS TLF files.
 
 ## Authentication and environment
 
@@ -197,7 +195,7 @@ the target deployment. Resolved NAS output/log paths are checked offline against
 each other, local mount aliases, prefixes, and protected project references
 (raw, program, macro, shell).
 
-`run`, `compute plan`, and `batch` share segment-based client-to-Pod path
+`run`, `workflow`, and `batch` share segment-based client-to-Pod path
 resolution (Windows drive, UNC, Linux NFS; nested roots, boundaries, links,
 spaces, `+`, and non-ASCII preserved; no guessed `/pubdata`). Per-run bindings
 include SAS-side `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR`, `VIYA_PROJECT_ROOT`,
@@ -241,8 +239,11 @@ mount (scope, file identity, size, content type, completeness, format, and
 SHA-256 are checked). Verify-only recovery does not save a delivery copy;
 `deliver: local` saves verified bytes into the recovery artifact directory and
 records `deliveryStatus: saved`, `deliveryPath`, and source job/session IDs.
-Workflow recovery verifies the recorded workflow file identity when present and
-never dispatches new steps. With the pinned SDK, obvious HTML/JSON error
+Workflow run records persist the selected steps, target scope, and effective
+acceptance set; recovery uses those recorded values, verifies the workflow file
+identity when present, reports a limitation when it is absent, and never
+dispatches new steps. Partial runs are not promoted to whole-workflow success;
+condition branches skipped by design are not false failures. With the pinned SDK, obvious HTML/JSON error
 documents are conservatively rejected and ambiguous non-HTML Job Execution
 responses remain an explicit limitation; unmapped `verify: bytes` outputs
 require that candidate channel or a local mount.
@@ -277,16 +278,18 @@ viya-cli workflow run --file workflow.yaml --target qc \
   --mount root=/mnt/sas/demo --artifact-dir ./artifacts/qc-001 -o json
 ```
 
-`workflow` uses one versioned file (`kind: sas-workflow`, `version: 1`,
-`workflow.schema.json`) and needs no separate project or plan file. Study
+`workflow` is the only public multi-step SAS orchestration entry. It uses one
+versioned file (`kind: sas-workflow`, `version: 1`, `workflow.schema.json`) and
+needs no separate project or plan file. Study
 metadata and inputs are optional; `root` declares the SAS-side root, and client
 mounts stay machine-local (`--mount root=/local/path`, `VIYA_CLI_STORAGE_MOUNTS`,
 or `VIYA_CLI_MOUNT_ROOT`). `check` is offline and read-only; it shows programs,
 dependency conditions, inputs, named outputs, success conditions, target
-selection, acceptance requirements, and channel limits. `run` repeats the same
-preflight and runs every explicitly listed step, or only `--target` and its
-required upstream steps. It never scans a directory for SAS files; use `run`
-for one-program debugging.
+selection, declared/effective acceptance, and channel limits. `run` repeats the
+same preflight and runs every explicitly listed step, or only `--target` and
+its required upstream steps. It never scans a directory for SAS files; use `run`
+for one-program debugging. Check, run, record, and recovery share the same
+selected scope and effective acceptance set.
 
 This command starts a reviewed local batch run and acceptance pass. Official
 Job Flow handles deployed job orchestration, triggers, and scheduling; `workflow`
@@ -299,19 +302,33 @@ there is no OR, arbitrary expression, shell interpolation, loop, template, or
 automatic retry. Step IDs cannot contain dots or separators. `inputs.from:
 prepare.analysis` adds the producer edge and required handoff automatically;
 never repeat it in `depends` merely for ordering. No dependency is inferred
-from array order, coincident names, or directory scanning. A diagnostic branch
-that succeeds does not erase the original failed step or make the workflow pass.
+from array order, coincident names, or directory scanning. `depends: [A]` and
+`inputs.from` enforce the same success/handoff contract. A `.Failed` branch runs
+only when the upstream is known failed; when the upstream succeeded it is
+`skipped` (`workflow.condition_not_triggered`) by design and does not fail the
+workflow. An unknown/running upstream never triggers `.Failed` or satisfies a
+success condition; dependents stay blocked. A diagnostic branch that succeeds
+does not erase the original failed step or make the workflow pass.
 
 A step succeeds only when its job reached a verified terminal state, execution
 succeeded, the configured SAS log gate passed, and required outputs/handoffs
-were satisfied. Warnings are governed by the explicit `qc` policy (`errors`
-allows them; `warnings`/`strict` fail them). Execution, log gate,
-artifacts/handoffs, formal delivery, and independent QC stay separate. Steps
-use isolated sessions by default; tasks in an explicit `session` group run one
-at a time and must be ordered by dependencies. Blocked condition
-(`workflow.condition_unmet`), missing required input (`workflow.input_missing`),
-submission unknown, and execution failure are distinct; independent branches
-continue and a local interrupt never resubmits.
+were satisfied. A reference with no trusted existence evidence cannot release a
+successful dependent or satisfy required acceptance; a confirmed
+existence-checked reference can satisfy an internal handoff but is still
+reference-only, not byte delivery. Warnings are governed by the explicit `qc`
+policy (`errors` allows them; `warnings`/`strict` fail them). Execution, log
+gate, artifacts/handoffs, formal delivery, and independent QC stay separate.
+Steps use isolated sessions by default; tasks in an explicit `session` group run
+one at a time and must be ordered by dependencies. Condition not triggered,
+blocked condition (`workflow.condition_unmet`), missing required input
+(`workflow.input_missing`), not dispatched, submission unknown, and execution
+failure are distinct; independent branches continue and a local interrupt never
+resubmits. Explicit `acceptance.required` items are never silently dropped: an
+explicitly required output of a branch skipped by design is missing and fails
+acceptance. Without explicit acceptance, non-intermediate outputs of selected
+steps are expected, excluding skipped condition branches. Preflight rejects
+duplicate `program.file` keys, non-string variables, schema/type divergences,
+and malformed documents before any remote job.
 
 Declared upstream dependencies expose three controlled SAS variables:
 `VIYA_STEP_<ID>_EXECUTION` (`succeeded`, `warning`, `failed`, `canceled`,
@@ -319,84 +336,30 @@ Declared upstream dependencies expose three controlled SAS variables:
 (`passed`, `failed`, `incomplete`, `not_run`), and `VIYA_STEP_<ID>_ARTIFACTS`
 (`satisfied`, `incomplete`, `not_declared`, `not_evaluated`). Only declared
 dependencies are bound, unknown references fail preflight, and reused sessions
-clear stale workflow variables. Full logs, arbitrary JSON, client paths, and
-secrets are never injected.
+clear stale workflow variables. Bindings do not require a workflow `root`; a
+rootless script chain still receives declared upstream status values. Step IDs
+are case-insensitively unique and generated SAS names must fit SAS limits. Full
+logs, arbitrary JSON, client paths, and secrets are never injected.
 
-CLI-managed (`allocation: run`) output directories are created and verified
+CLI-managed (`allocation: run`) output directories are prepared and verified
 inside the target Compute job before the program body using SAS `DLCREATEDIR`
-for needed directories below the declared storage root and `FILEEXIST` checks
-with an explicit abort/failure marker. Fixed/external paths are never created
-or rewritten; the programmer does not compute the run ID. Batch CLI-managed NAS
-outputs receive the same preparation.
+for needed directories below the declared storage root (then resetting the
+option so shared sessions do not inherit it), a usable-directory check that
+rejects file placeholders, a write/delete probe file to confirm writability,
+and `FILEEXIST` with an explicit `directory_prepare_failed` abort/failure
+marker. Fixed/external paths are never created or rewritten; the programmer
+does not compute the run ID. Batch CLI-managed NAS outputs receive the same
+preparation.
 
 `verify: bytes` is verification (bytes, format, SHA-256). `deliver: local` also
 writes verified bytes exclusively into the artifact directory and records
 `deliveryStatus: saved`, relative `deliveryPath`, bytes, SHA-256, source, and
-source job/session IDs. Verify-only outputs stay `verified`, not downloaded.
+source job/session IDs. Verify-only outputs stay `verified`, not downloaded;
+for unstructured CSV/XLSX a hash is not a statistical or independent-QC pass. A
+local write failure is reported as a failed delivery, not a saved copy.
 Recovery re-reads original paths/resources without submitting; only a verified
 match is saved for local delivery, and a changed hash preserves original and
 observed hashes and fails.
-
-## Compute plans
-
-```bash
-viya-cli compute plan check --file plan.yaml -o json   # offline graph/path check
-viya-cli compute plan run --file plan.yaml --artifact-dir ./artifacts/plan-001 -o json
-```
-
-`compute plan` is the preserved versioned DAG (`kind: compute-plan`,
-`version: 1`), not a Studio flow, Job Flow, or GitHub Actions workflow. Its
-schema and semantics remain unchanged alongside `workflow`: dependencies come
-only from `needs`; task order and coincident paths do not create edges, and no
-workflow-style conditional dependency inference is added to it. `check` is offline
-and writes nothing. `run` repeats the same preflight and refuses cycles, unknown
-references, duplicate IDs, output conflicts, and required deliveries it cannot
-verify before any remote change.
-
-Tasks use isolated Compute sessions by default. If WORK or macros must carry
-over, give the tasks the same explicit `session`; that group runs one job at a
-time and must be ordered by `needs`. Hand off branches through persisted
-`inputs` (for example `from: prepare.analysis`). A failed task blocks dependents
-while independent branches continue.
-
-`check` resolves every path to the actual SAS-side path (and mapped local
-path) and rejects two writers, overwriting a program/raw/macro/shell/input,
-case/separator aliases, nested storage roots, recognized local mount aliases,
-and file/directory prefix conflicts. Multiple readers are allowed. Empty
-programs and mapped missing declared inputs fail preflight; unmapped inputs are
-`unverified`, not missing.
-
-CLI-managed outputs (`allocation: run`, default) receive a persisted run ID and
-are written to a run-specific directory `<dir>/<runId>/`; intermediate files and
-downstream `from: task.output` inputs use the same path. Reruns create new paths
-and recovery reads the old recorded path. Needed directories below the declared
-storage root are created and verified inside the Compute job before the program
-body (`DLCREATEDIR` + `FILEEXIST`/abort); fixed/external paths must declare
-`allocation: fixed` + `verify: reference`, are never rewritten or created, and
-the CLI records references instead of claiming this run produced those files.
-Per-output bindings (`VIYA_OUTPUT_DIR_<KEY>`, `VIYA_OUTPUT_PATH_<KEY>`,
-`VIYA_OUTPUT_FILE_<KEY>`) avoid silently choosing a first directory when several
-are declared.
-
-Each task records node execution (`executionStatus`), log gate
-(`logGateStatus`/`qc`), and artifacts (`artifactStatus`/`outputs`) separately.
-Dependent tasks start only when explicit dependencies and required inputs satisfy
-their contract; missing/unreadable/corrupt/unverified inputs block the consumer
-and name the input. A reference path alone does not release a dependency: with
-no local mount, an in-pod SAS existence check may satisfy internal handoff and is
-recorded separately from formal byte delivery. `verify: bytes` needs a local
-mount or, when linked to the candidate SDK through a temporary `go.work`, the
-read-only Compute file channel; empty files and corrupt PDF/RTF are rejected,
-and SHA-256 proves only the bytes read. Compute file identity accepts a full
-reported path or a reported parent directory plus one safe file name that
-resolves exactly to the declared file; wrong names or parents and unsafe/empty
-paths are rejected. `deliver: local` also writes verified bytes exclusively
-into the artifact directory; verify-only stays `verified`. Without a mount or
-channel, `verify: reference` is a server reference, not byte-verified delivery. `role: intermediate` marks non-TFL handoffs. Sessions
-with recovery value are kept; cleanup status is reported without overwriting the
-original failure reason. `--include-output` includes raw logs in plan JSON; the
-default omits them. If a local wait stops or submission returns no job ID, keep
-IDs/sessions (the latter is `submission_unknown`) and never resubmit.
 
 ## Shared project and NAS mapping
 

@@ -18,12 +18,6 @@
       "$ref": "#/$defs/run"
     },
     {
-      "$ref": "#/$defs/computePlanRun"
-    },
-    {
-      "$ref": "#/$defs/computePlanCheck"
-    },
-    {
       "$ref": "#/$defs/batchRun"
     },
     {
@@ -490,6 +484,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "notTriggeredBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -559,128 +559,6 @@
         },
         "source": {
           "$ref": "#/$defs/programSource"
-        }
-      }
-    },
-    "computePlanCheck": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "ok",
-        "kind",
-        "version",
-        "file",
-        "graph",
-        "sessions",
-        "tasks",
-        "capabilities"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "kind": {
-          "const": "compute-plan"
-        },
-        "version": {
-          "type": "integer"
-        },
-        "file": {
-          "type": "string"
-        },
-        "graph": {
-          "type": "object",
-          "required": [
-            "order",
-            "levels",
-            "edges"
-          ]
-        },
-        "sessions": {
-          "type": "array"
-        },
-        "tasks": {
-          "type": "array"
-        },
-        "capabilities": {
-          "type": "object"
-        },
-        "issues": {
-          "type": "array"
-        },
-        "workflow": {
-          "type": "object"
-        }
-      }
-    },
-    "computePlanRun": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "ok",
-        "kind",
-        "qc",
-        "tasks",
-        "deliverables"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "kind": {
-          "const": "compute-plan"
-        },
-        "status": {
-          "type": "string"
-        },
-        "submissionStatus": {
-          "type": "string",
-          "enum": [
-            "not_submitted",
-            "submitting",
-            "submission_rejected",
-            "accepted",
-            "submission_unknown",
-            "remote_terminated"
-          ]
-        },
-        "runId": {
-          "type": "string"
-        },
-        "runRecord": {
-          "type": "string"
-        },
-        "qc": {
-          "$ref": "#/$defs/qc"
-        },
-        "tasks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/planTask"
-          }
-        },
-        "deliverables": {
-          "$ref": "#/$defs/deliverables"
-        },
-        "errorCode": {
-          "type": "string"
-        },
-        "phase": {
-          "type": "string"
-        },
-        "error": {
-          "type": "string"
-        },
-        "workflow": {
-          "type": "object"
         }
       }
     },
@@ -1069,7 +947,8 @@
             "still_running",
             "execution_failed_evidence_complete",
             "incomplete",
-            "submission_unknown"
+            "submission_unknown",
+            "not_triggered"
           ]
         },
         "limitations": {
@@ -1107,6 +986,29 @@
         },
         "syscc": {
           "type": "integer"
+        },
+        "workflowScope": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "selectedSteps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "acceptanceRequired": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "acceptanceExplicit": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
@@ -1197,7 +1099,8 @@
             "execution_failed_evidence_complete",
             "incomplete",
             "submission_unknown",
-            "not_run"
+            "not_run",
+            "not_triggered"
           ]
         },
         "executionStatus": {

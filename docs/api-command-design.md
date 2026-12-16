@@ -4,7 +4,7 @@
 
 ## 1. 定位与范围
 
-`viya-cli api <endpoint>` 使用当前 SAS Viya 配置执行认证后的 REST 请求。它适用于现有子命令尚未覆盖的服务接口，也适用于查看响应头、测试 Viya 媒体类型，以及用管道处理原始响应。`run`、`workflow`、`compute plan` 等仍是执行和交付临床任务的入口：`api` 的成功只表示 HTTP 请求与所选输出模式成功，不代表 SAS 作业已完成、QC 已通过或已产生交付证据。
+`viya-cli api <endpoint>` 使用当前 SAS Viya 配置执行认证后的 REST 请求。它适用于现有子命令尚未覆盖的服务接口，也适用于查看响应头、测试 Viya 媒体类型，以及用管道处理原始响应。`run`、`workflow` 等仍是执行和交付临床任务的入口：`api` 的成功只表示 HTTP 请求与所选输出模式成功，不代表 SAS 作业已完成、QC 已通过或已产生交付证据。
 
 参考 [`gh api` 手册](https://cli.github.com/manual/gh_api) 及上游的[命令实现](https://github.com/cli/cli/blob/trunk/pkg/cmd/api/api.go)和[字段解析](https://github.com/cli/cli/blob/trunk/pkg/cmd/api/fields.go)：沿用方法推断、字段与原始请求体分离、分页和输出管道的交互方式；按照 [SAS Viya REST 使用说明](https://developer.sas.com/docs/rest-apis/getting-started/usage-notes)适配集合分页和媒体类型。GitHub 专用的 GraphQL、仓库占位符和 `--preview` 不进入设计。首版不提供响应缓存或请求/响应转储；查看协议元数据使用 `--include`。
 

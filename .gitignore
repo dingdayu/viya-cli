@@ -1,5 +1,14 @@
 /viya-cli
 /dist/
+/artifacts/
 /coverage.out
+/coverage.txt
+/coverage.html
+*.coverprofile
+*.test
 /go.work
 /go.work.sum
+/.viya-cli/
+/.opencode/skills/
+.env
+.env.*

@@ -78,10 +78,7 @@ func writePlanArtifacts(dir string, loaded plan.Plan, manifest *project.Manifest
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", state, fmt.Errorf("create artifact directory: %w", err)
 	}
-	planName := "plan"
-	if loaded.Kind == plan.KindWorkflow {
-		planName = "workflow"
-	}
+	planName := "workflow"
 	ext := strings.ToLower(filepath.Ext(loaded.Path))
 	if ext != "" {
 		planName += ext
@@ -90,13 +87,6 @@ func writePlanArtifacts(dir string, loaded plan.Plan, manifest *project.Manifest
 	}
 	if err := writeFileExclusive(filepath.Join(dir, planName), loaded.Raw, 0o600); err != nil {
 		return "", state, fmt.Errorf("write %s: %w", planName, err)
-	}
-	if manifest != nil && loaded.Kind != plan.KindWorkflow {
-		content := manifest.Content
-		if err := writeFileExclusive(filepath.Join(dir, "project"+artifactExtension(manifest.Path)), content, 0o600); err != nil {
-			return "", state, fmt.Errorf("write project copy: %w", err)
-		}
-		state.projectSHA = sha256HexBytes(content)
 	}
 
 	resultJSON, err := json.MarshalIndent(result, "", "  ")

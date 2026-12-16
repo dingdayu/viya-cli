@@ -1,4 +1,4 @@
-/* Independent synthetic check for the compute-plan diamond example.
+/* Independent synthetic check for the single-file workflow example.
  *
  * This program does not trust the upstream analysis table. It reads the
  * project-declared raw CSV/XLSX snapshots and the structured cells produced
@@ -11,7 +11,9 @@
  *     produced table cells.
  *
  * Tampering one denominator, one visit value, or one missing value makes the
- * corresponding mismatch count non-zero and emits a SAS ERROR.
+ * corresponding mismatch count non-zero and emits a SAS ERROR. The program
+ * always writes qc-result.csv with the overall PASS/FAIL conclusion (PASS only
+ * when every check succeeds) to the CLI-managed output path.
  *
  * Automatic checks cover these counts and structured cells only. Human review
  * is still required for SAP interpretation, ODS layout, and final approval. */
@@ -88,6 +90,10 @@ quit;
 %let expected_subjects=4;
 %let expected_visits=8;
 
+%let table_exists = %sysfunc(fileexist("&VIYA_INPUT_TABLE"));
+%let listing_exists = %sysfunc(fileexist("&VIYA_INPUT_LISTING"));
+%let qc_status = PASS;
+
 data _null_;
   if &raw_subjects ne &expected_subjects
      or &raw_demo_subjects ne &expected_subjects
@@ -95,7 +101,10 @@ data _null_;
      or &listing_count ne &expected_visits
      or &listing_mismatch ne 0
      or &table_count ne &table_expected_count
-     or &table_mismatch ne 0 then do;
+     or &table_mismatch ne 0
+     or &table_exists ne 1
+     or &listing_exists ne 1 then do;
+    call symputx("qc_status", "FAIL");
     put "ERROR: independent synthetic denominator/cell check failed:"
         " subjects=&raw_subjects expected=&expected_subjects"
         " raw_demo_subjects=&raw_demo_subjects"
@@ -103,7 +112,8 @@ data _null_;
         " expected_visits=&expected_visits"
         " listing_mismatches=&listing_mismatch"
         " table_count=&table_count expected_table_count=&table_expected_count"
-        " table_mismatches=&table_mismatch";
+        " table_mismatches=&table_mismatch"
+        " table_artifact=&table_exists listing_artifact=&listing_exists";
     stop;
   end;
   put "NOTE: independent synthetic denominator/cell check passed:"
@@ -112,6 +122,21 @@ data _null_;
       " table denominators match raw demographics.";
   put "NOTE: automatic checks cover counts and structured cells only; human review"
       " of SAP interpretation, ODS layout, and final approval is still required.";
+run;
+
+data _null_;
+  file "&VIYA_OUTPUT_PATH_QC_RESULT" dsd dlm=',' lrecl=32767;
+  put "check,value,expected,status";
+  put "raw_subjects,&raw_subjects,&expected_subjects,&qc_status";
+  put "raw_demographics,&raw_demo_subjects,&expected_subjects,&qc_status";
+  put "raw_visits,&raw_visits_count,&expected_visits,&qc_status";
+  put "listing_rows,&listing_count,&expected_visits,&qc_status";
+  put "listing_mismatches,&listing_mismatch,0,&qc_status";
+  put "table_rows,&table_count,&table_expected_count,&qc_status";
+  put "table_mismatches,&table_mismatch,0,&qc_status";
+  put "table_artifact,&table_exists,1,&qc_status";
+  put "listing_artifact,&listing_exists,1,&qc_status";
+  put "overall,.,.,&qc_status";
 run;
 
 %put NOTE: reviewed artifact table=&VIYA_INPUT_TABLE;

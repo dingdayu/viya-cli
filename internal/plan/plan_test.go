@@ -172,10 +172,10 @@ func TestValidateProgramSources(t *testing.T) {
 func TestValidateVersionKindAndQC(t *testing.T) {
 	plan := diamondPlan()
 	plan.Version = 2
-	plan.Kind = "workflow"
+	plan.Kind = "other"
 	plan.Defaults.QC = "sometimes"
 	issues := Validate(plan)
-	for _, want := range []string{"unsupported compute-plan version 2", `kind must be "compute-plan"`, "unsupported qc policy"} {
+	for _, want := range []string{"unsupported workflow version 2", `kind must be "sas-workflow"`, "unsupported qc policy"} {
 		found := false
 		for _, issue := range issues {
 			if strings.Contains(issue.Message, want) {
@@ -185,49 +185,6 @@ func TestValidateVersionKindAndQC(t *testing.T) {
 		if !found {
 			t.Fatalf("missing %q in %v", want, issues)
 		}
-	}
-}
-
-func TestParseJSONAndYAML(t *testing.T) {
-	yamlDoc := `kind: compute-plan
-version: 1
-name: mini
-maxParallel: 1
-tasks:
-  - id: prepare
-    program:
-      file: prepare.sas
-    outputs:
-      - name: table
-        storage: shared
-        path: out/table.pdf
-        verify: reference
-`
-	jsonDoc := `{"$schema":"../compute-plan.schema.json","kind":"compute-plan","version":1,"name":"mini","maxParallel":1,
-	  "tasks":[{"id":"prepare","program":{"file":"prepare.sas"},
-	  "outputs":[{"name":"table","storage":"shared","path":"out/table.pdf","verify":"reference"}]}]}`
-
-	yamlPlan, issues, err := Parse("plan.yaml", []byte(yamlDoc))
-	if err != nil || HasErrors(issues) {
-		t.Fatalf("yaml: %v %v", err, issues)
-	}
-	jsonPlan, issues, err := Parse("plan.json", []byte(jsonDoc))
-	if err != nil || HasErrors(issues) {
-		t.Fatalf("json: %v %v", err, issues)
-	}
-	if yamlPlan.Tasks[0].ID != jsonPlan.Tasks[0].ID || yamlPlan.Name != jsonPlan.Name {
-		t.Fatalf("yaml/json differ: %+v %+v", yamlPlan, jsonPlan)
-	}
-	if len(yamlPlan.Tasks[0].Variables) != 0 {
-		t.Fatal("unexpected variables")
-	}
-}
-
-func TestParseRejectsOldWorkflowShape(t *testing.T) {
-	content := []byte("version: 1\nname: old\nsteps:\n  - file: a.sas\n")
-	_, _, err := Parse("old.yaml", content)
-	if err == nil || !strings.Contains(err.Error(), "steps") {
-		t.Fatalf("old workflow keys must be rejected, got %v", err)
 	}
 }
 

@@ -23,6 +23,7 @@ const (
 	recoverOutcomeIncomplete                      = "incomplete"
 	recoverOutcomeSubmissionUnknown               = "submission_unknown"
 	recoverOutcomeNotRun                          = "not_run"
+	recoverOutcomeNotTriggered                    = "not_triggered"
 )
 
 type recoverTaskResult struct {
@@ -60,50 +61,51 @@ type recoverTaskResult struct {
 }
 
 type recoverResult struct {
-	SchemaVersion       int                 `json:"schemaVersion"`
-	OK                  bool                `json:"ok"`
-	ReadOnly            bool                `json:"readOnly"`
-	Recovered           bool                `json:"recovered"`
-	RecoveryStatus      string              `json:"recoveryStatus,omitempty"`
-	Kind                string              `json:"kind"`
-	RunID               string              `json:"runId,omitempty"`
-	RunRecord           string              `json:"runRecord"`
-	Backend             string              `json:"backend,omitempty"`
-	Endpoint            string              `json:"endpoint,omitempty"`
-	EnvironmentVerified bool                `json:"environmentVerified"`
-	ProjectVerified     bool                `json:"projectVerified"`
-	Limitations         []string            `json:"limitations,omitempty"`
-	SubmissionStatus    string              `json:"submissionStatus,omitempty"`
-	Status              string              `json:"status,omitempty"`
-	State               string              `json:"state,omitempty"`
-	JobConditionKnown   bool                `json:"jobConditionKnown,omitempty"`
-	JobConditionCode    int                 `json:"jobConditionCode,omitempty"`
-	SYSCC               *int                `json:"syscc,omitempty"`
-	QC                  qcSummary           `json:"qc"`
-	SessionID           string              `json:"sessionId,omitempty"`
-	JobID               string              `json:"jobId,omitempty"`
-	FileSetID           string              `json:"fileSetId,omitempty"`
-	RequestID           string              `json:"requestId,omitempty"`
-	SourceVerification  string              `json:"sourceVerification,omitempty"`
-	Tasks               []recoverTaskResult `json:"tasks,omitempty"`
-	Deliverables        deliverableBundle   `json:"deliverables"`
-	LogFile             string              `json:"logFile,omitempty"`
-	Log                 *deliverableFile    `json:"logDeliverable,omitempty"`
-	Evidence            evidenceBundle      `json:"evidence"`
-	Diagnostics         []sasDiagnostic     `json:"diagnostics,omitempty"`
-	LogPath             string              `json:"logPath,omitempty"`
-	ListingPath         string              `json:"listingPath,omitempty"`
-	LogSHA256           string              `json:"logSha256,omitempty"`
-	ListingSHA256       string              `json:"listingSha256,omitempty"`
-	ArtifactDir         string              `json:"artifactDir,omitempty"`
-	ArtifactError       string              `json:"artifactError,omitempty"`
-	RecoveredAt         string              `json:"recoveredAt"`
-	Warnings            []string            `json:"warnings,omitempty"`
-	ErrorCode           string              `json:"errorCode,omitempty"`
-	Phase               string              `json:"phase,omitempty"`
-	Error               string              `json:"error,omitempty"`
-	LogText             string              `json:"log,omitempty"`
-	ListingText         string              `json:"listing,omitempty"`
+	SchemaVersion       int                     `json:"schemaVersion"`
+	OK                  bool                    `json:"ok"`
+	ReadOnly            bool                    `json:"readOnly"`
+	Recovered           bool                    `json:"recovered"`
+	RecoveryStatus      string                  `json:"recoveryStatus,omitempty"`
+	Kind                string                  `json:"kind"`
+	RunID               string                  `json:"runId,omitempty"`
+	RunRecord           string                  `json:"runRecord"`
+	Backend             string                  `json:"backend,omitempty"`
+	Endpoint            string                  `json:"endpoint,omitempty"`
+	EnvironmentVerified bool                    `json:"environmentVerified"`
+	ProjectVerified     bool                    `json:"projectVerified"`
+	Limitations         []string                `json:"limitations,omitempty"`
+	SubmissionStatus    string                  `json:"submissionStatus,omitempty"`
+	Status              string                  `json:"status,omitempty"`
+	State               string                  `json:"state,omitempty"`
+	JobConditionKnown   bool                    `json:"jobConditionKnown,omitempty"`
+	JobConditionCode    int                     `json:"jobConditionCode,omitempty"`
+	SYSCC               *int                    `json:"syscc,omitempty"`
+	QC                  qcSummary               `json:"qc"`
+	SessionID           string                  `json:"sessionId,omitempty"`
+	JobID               string                  `json:"jobId,omitempty"`
+	FileSetID           string                  `json:"fileSetId,omitempty"`
+	RequestID           string                  `json:"requestId,omitempty"`
+	SourceVerification  string                  `json:"sourceVerification,omitempty"`
+	WorkflowScope       *runRecordWorkflowScope `json:"workflowScope,omitempty"`
+	Tasks               []recoverTaskResult     `json:"tasks,omitempty"`
+	Deliverables        deliverableBundle       `json:"deliverables"`
+	LogFile             string                  `json:"logFile,omitempty"`
+	Log                 *deliverableFile        `json:"logDeliverable,omitempty"`
+	Evidence            evidenceBundle          `json:"evidence"`
+	Diagnostics         []sasDiagnostic         `json:"diagnostics,omitempty"`
+	LogPath             string                  `json:"logPath,omitempty"`
+	ListingPath         string                  `json:"listingPath,omitempty"`
+	LogSHA256           string                  `json:"logSha256,omitempty"`
+	ListingSHA256       string                  `json:"listingSha256,omitempty"`
+	ArtifactDir         string                  `json:"artifactDir,omitempty"`
+	ArtifactError       string                  `json:"artifactError,omitempty"`
+	RecoveredAt         string                  `json:"recoveredAt"`
+	Warnings            []string                `json:"warnings,omitempty"`
+	ErrorCode           string                  `json:"errorCode,omitempty"`
+	Phase               string                  `json:"phase,omitempty"`
+	Error               string                  `json:"error,omitempty"`
+	LogText             string                  `json:"log,omitempty"`
+	ListingText         string                  `json:"listing,omitempty"`
 
 	rawLog            string
 	rawListing        string
@@ -209,6 +211,9 @@ func runRecover(parent context.Context, opts *recoverOptions) (recoverResult, in
 	}
 	result.RunRecord = recordPath
 	result.Kind = record.Kind
+	if record.Kind == "sas-workflow" && record.WorkflowScope != nil {
+		result.WorkflowScope = record.WorkflowScope
+	}
 	result.RunID = record.RunID
 	result.Backend = record.Backend
 	result.Endpoint = record.Environment.Endpoint
@@ -269,8 +274,8 @@ func runRecover(parent context.Context, opts *recoverOptions) (recoverResult, in
 	switch record.Kind {
 	case "run":
 		recoverComputeRun(ctx, client, record, opts, &result)
-	case "compute-plan", "sas-workflow":
-		recoverComputePlan(ctx, client, record, opts, mounts, &result)
+	case "sas-workflow":
+		recoverWorkflow(ctx, client, record, opts, mounts, &result)
 	case "batch-run", "batch-collect":
 		recoverBatch(ctx, client, record, opts, mounts, &result)
 	case "job-execute":
@@ -706,22 +711,25 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 		if rel == "" {
 			rel = filepath.Join("outputs", fmt.Sprintf("%02d-%s", channel.index, sanitizeArtifactName(channel.taskID)), filepath.Base(output.Path))
 		}
-		if channel.artifactDir == "" {
+		fail := func(err error) error {
 			output.DeliveryStatus = "failed"
-			return fmt.Errorf("local delivery was declared but recovery has no --artifact-dir destination")
+			output.DeliveryPath = ""
+			output.RecoveredPath = ""
+			output.HandoffReady = false
+			return err
+		}
+		if channel.artifactDir == "" {
+			return fail(fmt.Errorf("local delivery was declared but recovery has no --artifact-dir destination"))
 		}
 		target, err := resolveWithinRoot(channel.artifactDir, rel)
 		if err != nil {
-			output.DeliveryStatus = "failed"
-			return err
+			return fail(err)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			output.DeliveryStatus = "failed"
-			return err
+			return fail(err)
 		}
 		if err := writeFileExclusive(target, content, 0o600); err != nil {
-			output.DeliveryStatus = "failed"
-			return err
+			return fail(err)
 		}
 		relative, _ := filepath.Rel(channel.artifactDir, target)
 		output.DeliveryStatus = "saved"
@@ -914,7 +922,7 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 		}
 		if deliverErr := saveRecoveredDelivery(content); deliverErr != nil {
 			output.Status = deliverableUnreadable
-			output.Verification = "local-delivery-write-failed"
+			output.Verification = "bytes-verified-local-delivery-write-failed"
 			output.Error = deliverErr.Error()
 			problem("task output " + output.Name + ": " + output.Error)
 			return output, problems, true
@@ -968,13 +976,59 @@ func writeRecoverTaskEvidence(dir string, index int, entry *recoverTaskResult, i
 	return nil
 }
 
-func recoverComputePlan(ctx context.Context, client *viya.Client, record runRecord, opts *recoverOptions, mountList []project.Mount, result *recoverResult) {
+func recoveryOutputMetadata(outputs []runRecordOutput) []runRecordOutput {
+	result := make([]runRecordOutput, 0, len(outputs))
+	for _, output := range outputs {
+		output.Status = ""
+		output.Source = ""
+		output.Verification = "not_run"
+		output.DeliveryStatus = ""
+		output.DeliveryPath = ""
+		output.SourceSessionID = ""
+		output.SourceJobID = ""
+		output.Bytes = 0
+		output.SHA256 = ""
+		output.HandoffReady = false
+		output.Error = ""
+		output.RecoveredPath = ""
+		output.ObservedSHA256 = ""
+		output.OriginalSHA256 = ""
+		output.HashCheck = ""
+		result = append(result, output)
+	}
+	return result
+}
+
+func recoverWorkflow(ctx context.Context, client *viya.Client, record runRecord, opts *recoverOptions, mountList []project.Mount, result *recoverResult) {
 	if len(record.Tasks) == 0 {
 		result.ErrorCode = "recover.missing_ids"
 		result.Phase = "query"
 		result.Error = "run record has no task ID list; cannot recover plan tasks without guessing"
 		result.RecoveryStatus = recoverOutcomeIncomplete
 		return
+	}
+	var scopeIssues []string
+	if record.WorkflowScope == nil {
+		message := "run record does not persist the workflow selection scope or effective acceptance; evidence was collected but full workflow completion cannot be asserted"
+		result.Limitations = append(result.Limitations, message)
+		scopeIssues = append(scopeIssues, message)
+	} else {
+		known := map[string]struct{}{}
+		for _, task := range record.Tasks {
+			known[task.ID] = struct{}{}
+		}
+		if len(record.WorkflowScope.SelectedSteps) == 0 && len(record.Tasks) > 0 {
+			message := "run record workflow scope has an empty selected step list; full workflow completion cannot be asserted"
+			result.Limitations = append(result.Limitations, message)
+			scopeIssues = append(scopeIssues, message)
+		}
+		for _, id := range record.WorkflowScope.SelectedSteps {
+			if _, exists := known[id]; !exists {
+				message := fmt.Sprintf("recorded workflow selection step %q is missing from the recorded task list; full workflow completion cannot be asserted", id)
+				result.Limitations = append(result.Limitations, message)
+				scopeIssues = append(scopeIssues, message)
+			}
+		}
 	}
 	var failureMessages []string
 	addFailure := func(message string) {
@@ -993,12 +1047,15 @@ func recoverComputePlan(ctx context.Context, client *viya.Client, record runReco
 			QC:       qcSummary{Policy: "not_recorded", Status: qcNotRun},
 			Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
 		}
+		recordedTaskOutputs := recordOutputsForTask(record, task.ID)
 		if task.SessionID == "" || task.JobID == "" {
+			entry.Outputs = recoveryOutputMetadata(recordedTaskOutputs)
 			switch {
-			case task.Status == statusBlocked || task.Status == statusNotStarted || task.Status == "blocked" || task.Status == "not_started":
-				entry.RecoveryStatus = recoverOutcomeNotRun
-				if entry.Status == "" {
-					entry.Status = statusNotStarted
+			case task.Status == statusSkipped:
+				entry.Status = statusSkipped
+				entry.RecoveryStatus = recoverOutcomeNotTriggered
+				if entry.ErrorCode == "" {
+					entry.ErrorCode = "workflow.condition_not_triggered"
 				}
 			case taskSubmissionUncertain(record, task):
 				entry.Status = statusUnknown
@@ -1008,8 +1065,24 @@ func recoverComputePlan(ctx context.Context, client *viya.Client, record runReco
 				entry.Phase = "submit"
 				entry.Error = "task has no jobId and submission state is unknown; recovery did not guess or resubmit"
 				addFailure("task " + task.ID + ": submission result unknown; no jobId recorded")
+			case task.Status == statusBlocked || task.Status == statusNotStarted || task.Status == "blocked" || task.Status == "not_started":
+				entry.RecoveryStatus = recoverOutcomeNotRun
+				if entry.Status == "" {
+					entry.Status = statusNotStarted
+				}
+				if entry.Error == "" {
+					entry.Error = "task was not dispatched or was blocked; the workflow is incomplete"
+				}
+				addFailure("task " + task.ID + ": status " + entry.Status + "; the workflow is incomplete")
 			default:
 				entry.RecoveryStatus = recoverOutcomeNotRun
+				if entry.Status == "" {
+					entry.Status = statusNotStarted
+				}
+				if entry.Error == "" {
+					entry.Error = "task has no jobId; recovery cannot verify its execution"
+				}
+				addFailure("task " + task.ID + ": no jobId recorded; the workflow is incomplete")
 			}
 			tasks = append(tasks, entry)
 			continue
@@ -1020,7 +1093,11 @@ func recoverComputePlan(ctx context.Context, client *viya.Client, record runReco
 			entry.Phase = "query"
 			entry.Error = err.Error()
 			entry.RecoveryStatus = recoverOutcomeIncomplete
+			if entry.Status == "" {
+				entry.Status = statusUnknown
+			}
 			addFailure("task " + task.ID + ": " + err.Error())
+			entry.Outputs = recoveryOutputMetadata(recordedTaskOutputs)
 			tasks = append(tasks, entry)
 			continue
 		}
@@ -1039,6 +1116,7 @@ func recoverComputePlan(ctx context.Context, client *viya.Client, record runReco
 			if task.QCPolicy != "" {
 				entry.QC.Policy = task.QCPolicy
 			}
+			entry.Outputs = recoveryOutputMetadata(recordedTaskOutputs)
 			tasks = append(tasks, entry)
 			continue
 		}
@@ -1165,17 +1243,20 @@ func recoverComputePlan(ctx context.Context, client *viya.Client, record runReco
 	if opts.artifactDir == "" {
 		result.Warnings = append(result.Warnings, "no --artifact-dir supplied; recovered logs/listings were not written to disk")
 	}
-	aggregateRecoveredPlanResult(result, tasks, failureMessages)
+	aggregateRecoveredPlanResult(result, record, tasks, failureMessages, scopeIssues)
 }
 
-func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResult, failureMessages []string) {
+func aggregateRecoveredPlanResult(result *recoverResult, record runRecord, tasks []recoverTaskResult, failureMessages []string, scopeIssues []string) {
 	hasUnknown, hasSubmitting, hasAccepted, hasTerminal, hasRejected := false, false, false, false, false
 	anyAccepted := false
 	hasStillRunning, hasIncomplete, hasExecFailed, hasInconsistent := false, false, false, false
 	anyFailed, anyCanceled, anyTimedOut, anyWarning, anySucceeded, anyUnknownStatus := false, false, false, false, false, false
+	anyBlocked, anyNotStarted, anySkipped := false, false, false
 	stateSet := false
 	runningState := ""
+	tasksByID := map[string]recoverTaskResult{}
 	for _, task := range tasks {
+		tasksByID[task.ID] = task
 		if task.State != "" && !stateSet {
 			result.State = task.State
 			stateSet = true
@@ -1215,6 +1296,10 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 			hasIncomplete = true
 		case recoverOutcomeExecutionFailedEvidenceComplete:
 			hasExecFailed = true
+		case recoverOutcomeNotRun:
+			if task.Status != statusSkipped {
+				hasIncomplete = true
+			}
 		}
 		switch task.Status {
 		case statusFailed:
@@ -1231,6 +1316,12 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 			anySucceeded = true
 		case statusUnknown:
 			anyUnknownStatus = true
+		case statusBlocked:
+			anyBlocked = true
+		case statusNotStarted:
+			anyNotStarted = true
+		case statusSkipped:
+			anySkipped = true
 		}
 	}
 	if runningState != "" {
@@ -1250,11 +1341,23 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 		result.Status = statusTimedOut
 	case anyUnknownStatus || hasUnknown:
 		result.Status = statusUnknown
+	case anyBlocked:
+		result.Status = statusBlocked
+	case anyNotStarted:
+		result.Status = statusNotStarted
 	case anyWarning:
 		result.Status = statusWarning
 	case anySucceeded:
 		result.Status = statusSucceeded
+	case anySkipped:
+		result.Status = statusSkipped
 	default:
+		result.Status = statusUnknown
+	}
+	// A completed query on some tasks is not whole-workflow success: scope
+	// gaps or incomplete required deliverables must not leave a success status.
+	if (result.Status == statusSucceeded || result.Status == statusWarning || result.Status == statusSkipped) &&
+		(len(scopeIssues) > 0 || hasIncomplete) {
 		result.Status = statusUnknown
 	}
 	switch {
@@ -1271,10 +1374,13 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 	default:
 		result.SubmissionStatus = submissionNotSubmitted
 	}
-	// Aggregate QC.
+	// Aggregate QC. Condition branches that were not triggered carry no QC.
 	seenPolicies := map[string]struct{}{}
 	summary := qcSummary{Status: qcNotRun}
 	for _, task := range tasks {
+		if task.Status == statusSkipped {
+			continue
+		}
 		seenPolicies[task.QC.Policy] = struct{}{}
 		summary.Errors += task.QC.Errors
 		summary.Warnings += task.QC.Warnings
@@ -1304,19 +1410,98 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 		summary.Policy = "not_recorded"
 	}
 	result.QC = summary
-	// Deliverables from non-intermediate outputs.
-	bundle := deliverableBundle{Status: deliverableIncomplete}
-	for _, task := range tasks {
-		for _, output := range task.Outputs {
-			if output.Role == plan.RoleIntermediate {
+	// Deliverables follow the recorded workflow selection scope and effective
+	// acceptance. Without explicit acceptance.required, non-intermediate
+	// outputs of selected steps are expected, except outputs of condition
+	// branches that were not triggered by design.
+	type expectedRef struct {
+		taskID     string
+		outputName string
+	}
+	var expected []expectedRef
+	recordedAll := map[string]runRecordOutput{}
+	for _, task := range record.Tasks {
+		for _, output := range recordOutputsForTask(record, task.ID) {
+			recordedAll[task.ID+"."+output.Name] = output
+		}
+	}
+	explicitAcceptance := false
+	var requiredRefs []string
+	if record.WorkflowScope != nil {
+		explicitAcceptance = record.WorkflowScope.AcceptanceExplicit || len(record.WorkflowScope.AcceptanceRequired) > 0
+		requiredRefs = record.WorkflowScope.AcceptanceRequired
+	}
+	if explicitAcceptance {
+		for _, ref := range requiredRefs {
+			parts := strings.SplitN(ref, ".", 2)
+			if len(parts) != 2 {
 				continue
 			}
-			bundle.Expected++
+			expected = append(expected, expectedRef{taskID: parts[0], outputName: parts[1]})
+		}
+	} else {
+		for _, task := range record.Tasks {
+			entry := tasksByID[task.ID]
+			if entry.Status == statusSkipped {
+				continue
+			}
+			for _, output := range recordOutputsForTask(record, task.ID) {
+				if output.Role == plan.RoleIntermediate {
+					continue
+				}
+				expected = append(expected, expectedRef{taskID: task.ID, outputName: output.Name})
+			}
+		}
+	}
+	bundle := deliverableBundle{Status: deliverableIncomplete, Expected: len(expected)}
+	if len(expected) == 0 {
+		bundle = newDeliverableBundle()
+	} else {
+		allReference := true
+		for _, item := range expected {
+			key := item.taskID + "." + item.outputName
+			entryTask, taskExists := tasksByID[item.taskID]
+			var matched *runRecordOutput
+			if taskExists {
+				for index := range entryTask.Outputs {
+					if entryTask.Outputs[index].Name == item.outputName {
+						matched = &entryTask.Outputs[index]
+						break
+					}
+				}
+			}
+			recorded, recordedExists := recordedAll[key]
+			if matched == nil && recordedExists {
+				copyValue := recorded
+				copyValue.Status = ""
+				matched = &copyValue
+			}
+			if matched == nil || matched.Status == "" {
+				status := statusNotStarted
+				errorMessage := fmt.Sprintf("required output %s was not recorded", key)
+				if taskExists {
+					status = firstNonEmpty(entryTask.Status, "not_started")
+					errorMessage = fmt.Sprintf("required output %s was not verified (task status %s)", key, status)
+				}
+				entry := deliverableFile{
+					Name: key, Required: true, Source: "plan-output", Status: deliverableMissing,
+					Verification: "not-run", Error: errorMessage,
+				}
+				if taskExists {
+					entry.SourceJob = firstNonEmpty(entryTask.JobID, recorded.SourceJobID)
+					entry.SourceSessionID = firstNonEmpty(entryTask.SessionID, recorded.SourceSessionID)
+				}
+				bundle.Files = append(bundle.Files, entry)
+				bundle.Missing++
+				allReference = false
+				continue
+			}
+			output := *matched
 			entry := deliverableFile{
 				Name: output.Name, Required: true, Path: firstNonEmpty(output.DeliveryPath, output.ServerPath), ServerPath: output.ServerPath,
 				LocalPath: output.LocalPath, Size: int(output.Bytes), SHA256: output.SHA256,
-				Source: output.Source, SourceJob: firstNonEmpty(output.SourceJobID, task.JobID),
-				SourceSessionID: firstNonEmpty(output.SourceSessionID, task.SessionID),
+				Source: output.Source, SourceJob: firstNonEmpty(output.SourceJobID, entryTask.JobID),
+				SourceSessionID: firstNonEmpty(output.SourceSessionID, entryTask.SessionID),
 				Verification:    output.Verification, DeliveryStatus: output.DeliveryStatus, DeliveryPath: output.DeliveryPath,
 				OriginalSHA256: output.OriginalSHA256, ObservedSHA256: output.ObservedSHA256,
 				HashCheck: output.HashCheck, Error: output.Error,
@@ -1325,48 +1510,63 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 			case planDeliverableVerified:
 				entry.Status = deliverableCollected
 				bundle.Collected++
+				allReference = false
 			case planDeliverableReference:
-				entry.Status = planDeliverableReference
+				if output.HandoffReady {
+					entry.Status = planDeliverableReference
+				} else {
+					entry.Status = deliverableIncomplete
+					entry.Error = firstNonEmpty(output.Error, "reference output has no trusted existence evidence")
+					bundle.Missing++
+					allReference = false
+				}
 			case deliverableChanged:
 				entry.Status = deliverableChanged
 				bundle.Missing++
+				allReference = false
 			case deliverableObserved:
 				entry.Status = deliverableObserved
 				bundle.Missing++
+				allReference = false
 			default:
 				entry.Status = output.Status
 				if entry.Status == "" {
 					entry.Status = deliverableMissing
 				}
 				bundle.Missing++
+				allReference = false
 			}
 			bundle.Files = append(bundle.Files, entry)
 		}
-	}
-	if bundle.Expected == 0 {
-		bundle = newDeliverableBundle()
-	} else if bundle.Collected == bundle.Expected {
-		bundle.Status = deliverableCollected
-	} else {
-		allReference := len(bundle.Files) > 0
-		for _, file := range bundle.Files {
-			if file.Status != planDeliverableReference {
-				allReference = false
-				break
-			}
-		}
-		if allReference {
-			bundle.Status = planDeliverableReference
-		} else {
+		switch {
+		case bundle.Missing > 0:
 			bundle.Status = deliverableIncomplete
+		case bundle.Collected == bundle.Expected:
+			bundle.Status = deliverableCollected
+		case allReference:
+			bundle.Status = planDeliverableReference
+		default:
+			bundle.Status = deliverableIncomplete
+		}
+		if bundle.Status == planDeliverableReference {
+			bundle.Reason = "recorded outputs are remote references with existence evidence; their bytes were not read on this recovery client"
 		}
 	}
 	result.Deliverables = bundle
 	if bundle.Status == deliverableIncomplete {
-		failureMessages = append(failureMessages, "declared plan deliverables are not all verified; formal delivery is incomplete")
+		hasIncomplete = true
+		failureMessages = append(failureMessages, "required workflow deliverables are not all verified; formal delivery is incomplete")
 	}
 	if bundle.Status == planDeliverableReference {
-		result.Warnings = append(result.Warnings, "recorded plan outputs are remote references only; no bytes were verified on this recovery client")
+		result.Warnings = append(result.Warnings, "recorded outputs are remote references only; no bytes were verified on this recovery client")
+	}
+	if len(scopeIssues) > 0 {
+		hasIncomplete = true
+		failureMessages = append(failureMessages, scopeIssues...)
+	}
+	if (result.Status == statusSucceeded || result.Status == statusWarning || result.Status == statusSkipped) &&
+		(len(scopeIssues) > 0 || hasIncomplete) {
+		result.Status = statusUnknown
 	}
 	// Outcome aggregation.
 	switch {

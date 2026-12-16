@@ -210,7 +210,7 @@ func resolveWithinRoot(root, path string) (string, error) {
 
 // artifactRunID returns the run identity of an artifact session, or an empty
 // string when no artifact directory was requested. It is shared by run, Batch,
-// Job Execution, and compute-plan results.
+// Job Execution, and workflow results.
 func artifactRunID(artifact *artifactSession) string {
 	if artifact == nil {
 		return ""

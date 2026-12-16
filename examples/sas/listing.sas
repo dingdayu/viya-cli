@@ -1,4 +1,4 @@
-/* Synthetic visit listing for the compute-plan diamond example.
+/* Synthetic visit listing for the single-file workflow example.
  * Reads the actual prepared analysis from the upstream snapshot, sorted by
  * subject_id and visit, preserving missing values without imputation. */
 options nosource nonotes;

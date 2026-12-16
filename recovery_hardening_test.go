@@ -33,24 +33,24 @@ func writeRunRecordFile(t *testing.T, path string, record runRecord) {
 	writeFileForTest(t, path, string(content))
 }
 
-func TestRecoverPlanRunningDoesNotClaimSuccessOrLog(t *testing.T) {
+func TestRecoverWorkflowRunningDoesNotClaimSuccessOrLog(t *testing.T) {
 	dir := t.TempDir()
-	writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: ok;\n")
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
+	writeWorkflowPrograms(t, dir, "a")
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: running-recover
-tasks:
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
 `)
 	server, state := newPlanMock(t, planMockOptions{RunningTask: func(string) bool { return true }})
 	artifactDir := filepath.Join(t.TempDir(), "run")
-	_, _, runErr := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+	_, _, runErr := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t", "--timeout", "200ms", "--poll-interval", "10ms",
 		"--artifact-dir", artifactDir)
 	if runErr == nil {
-		t.Fatal("running plan run unexpectedly succeeded")
+		t.Fatal("running workflow run unexpectedly succeeded")
 	}
 	_, submissionsBefore, deletedBefore := state.count()
 	recoveryDir := filepath.Join(t.TempDir(), "recover")
@@ -93,22 +93,22 @@ tasks:
 	}
 }
 
-func TestRecoverPlanPersistsLogsAndHonorsIncludeOutput(t *testing.T) {
+func TestRecoverWorkflowPersistsLogsAndHonorsIncludeOutput(t *testing.T) {
 	dir := t.TempDir()
-	writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: ok;\n")
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
+	writeWorkflowPrograms(t, dir, "a")
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: logs-recover
-tasks:
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
 `)
 	server, _ := newPlanMock(t, planMockOptions{})
 	artifactDir := filepath.Join(t.TempDir(), "run")
-	if stdout, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+	if stdout, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir); err != nil {
-		t.Fatalf("plan run error = %v; stdout=%s", err, stdout)
+		t.Fatalf("workflow run error = %v; stdout=%s", err, stdout)
 	}
 	defaultDir := filepath.Join(t.TempDir(), "recover-default")
 	stdout, _, err := executeCLI("recover", "--run-record", artifactDir, "--artifact-dir", defaultDir,
@@ -225,20 +225,20 @@ func TestRecoverComputeSYSCC8AndLegacyPolicy(t *testing.T) {
 	}
 }
 
-func TestRecoverPlanSYSCC8AndLegacyPolicy(t *testing.T) {
+func TestRecoverWorkflowSYSCC8AndLegacyPolicy(t *testing.T) {
 	dir := t.TempDir()
-	writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: ok;\n")
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
+	writeWorkflowPrograms(t, dir, "a")
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
-name: syscc-plan
-tasks:
+name: syscc-workflow
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
 `)
 	server, _ := newPlanMock(t, planMockOptions{ConditionCode: func(string) int { return 8 }})
 	artifactDir := filepath.Join(t.TempDir(), "run")
-	_, _, _ = executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+	_, _, _ = executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir)
 	recoveryDir := filepath.Join(t.TempDir(), "recover")
 	stdout, _, _ := executeCLI("recover", "--run-record", artifactDir, "--artifact-dir", recoveryDir,
@@ -259,7 +259,7 @@ tasks:
 	for index := range record.Tasks {
 		record.Tasks[index].QCPolicy = ""
 	}
-	legacyPath := filepath.Join(t.TempDir(), "legacy-plan-record.json")
+	legacyPath := filepath.Join(t.TempDir(), "legacy-workflow-record.json")
 	writeRunRecordFile(t, legacyPath, record)
 	legacyOut, _, _ := executeCLI("recover", "--run-record", legacyPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t")
@@ -268,34 +268,26 @@ tasks:
 		t.Fatal(err)
 	}
 	if legacy.Status != statusFailed || len(legacy.Tasks) != 1 || legacy.Tasks[0].Status != statusFailed {
-		t.Fatalf("legacy plan recovery turned SYSCC=8 into %#v", legacy)
+		t.Fatalf("legacy workflow recovery turned SYSCC=8 into %#v", legacy)
 	}
 	if legacy.Tasks[0].QC.Policy != "not_recorded" || legacy.Tasks[0].QC.Status != qcNotRun {
-		t.Fatalf("legacy plan fabricated QC: %#v", legacy.Tasks[0])
+		t.Fatalf("legacy workflow fabricated QC: %#v", legacy.Tasks[0])
 	}
 }
 
-func TestRecoverPlanNASFileChangedPreservesOriginalAndFirstReadIsDistinct(t *testing.T) {
+func TestRecoverWorkflowNASFileChangedPreservesOriginalAndFirstReadIsDistinct(t *testing.T) {
 	dir := t.TempDir()
-	writeFileForTest(t, filepath.Join(dir, "project.yaml"), `kind: clinical-project
+	writeWorkflowPrograms(t, dir, "a")
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: nas-recover
-storage:
-  - name: shared
-    serverRoot: /pubdata/project/nas
-`)
-	writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: ok;\n")
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
-version: 1
-name: nas-recover
-project: project.yaml
-tasks:
+root: /pubdata/project/nas
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
     outputs:
       - name: result
-        storage: shared
         path: out/result.pdf
         verify: bytes
 `)
@@ -306,10 +298,10 @@ tasks:
 		writeFileForTest(t, filepath.Join(mount1, filepath.FromSlash(local), "result.pdf"), "%PDF-1.4\nstartxref\n0\n%%EOF\n")
 	}})
 	artifactDir := filepath.Join(t.TempDir(), "run")
-	stdout, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
-		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir, "--mount", "shared="+mount1)
+	stdout, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
+		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir, "--mount", "root="+mount1)
 	if err != nil {
-		t.Fatalf("plan run error = %v; stdout=%s", err, stdout)
+		t.Fatalf("workflow run error = %v; stdout=%s", err, stdout)
 	}
 	var runResultValue planRunResult
 	if err := json.Unmarshal([]byte(stdout), &runResultValue); err != nil {
@@ -329,7 +321,7 @@ tasks:
 	newSHA := sha256HexBytes(mustRead(t, changedPath))
 	recoveryDir := filepath.Join(t.TempDir(), "recover-changed")
 	changedOut, _, changedErr := executeCLI("recover", "--run-record", artifactDir, "--artifact-dir", recoveryDir,
-		"--base-url", server.URL, "--access-token", "t", "-o", "json", "--mount", "shared="+mount2)
+		"--base-url", server.URL, "--access-token", "t", "-o", "json", "--mount", "root="+mount2)
 	if changedErr == nil {
 		t.Fatalf("changed NAS file recovery reported success: %s", changedOut)
 	}
@@ -356,8 +348,8 @@ tasks:
 		t.Fatalf("changed deliverables/error = %#v / %q", changed.Deliverables, changed.Error)
 	}
 
-	// A legacy record without the original SHA must report a first read, not a
-	// match against original evidence, and must preserve an empty original hash.
+	// A record without the original SHA must report a first read, not a match
+	// against original evidence, and must preserve an empty original hash.
 	record := readRunRecordFile(t, filepath.Join(artifactDir, "run-record.json"))
 	for i := range record.Outputs {
 		record.Outputs[i].SHA256 = ""
@@ -369,10 +361,10 @@ tasks:
 			record.Tasks[ti].Outputs[oi].OriginalSHA256 = ""
 		}
 	}
-	legacyPath := filepath.Join(t.TempDir(), "legacy-nas-record.json")
+	legacyPath := filepath.Join(t.TempDir(), "first-read-workflow-record.json")
 	writeRunRecordFile(t, legacyPath, record)
 	legacyOut, _, legacyErr := executeCLI("recover", "--run-record", legacyPath, "-o", "json",
-		"--base-url", server.URL, "--access-token", "t", "--mount", "shared="+mount1)
+		"--base-url", server.URL, "--access-token", "t", "--mount", "root="+mount1)
 	if legacyErr == nil {
 		t.Fatalf("first-read NAS recovery of verify: bytes passed formal delivery: %s", legacyOut)
 	}
@@ -389,14 +381,13 @@ tasks:
 	if legacyOutput.Status != deliverableObserved || legacyOutput.HashCheck != "first_read" ||
 		legacyOutput.OriginalSHA256 != "" || legacyOutput.SHA256 != "" || legacyOutput.ObservedSHA256 == "" ||
 		legacyOutput.Verification != "first-bytes-read" {
-		t.Fatalf("legacy first-read output = %#v", legacyOutput)
+		t.Fatalf("first-read output = %#v", legacyOutput)
 	}
 	if !strings.Contains(strings.Join(legacy.Limitations, " "), "not verified against original") &&
 		!strings.Contains(legacyOutput.Error, "first time") {
-		t.Fatalf("legacy first-read was not distinguished: limitations=%v output=%#v", legacy.Limitations, legacyOutput)
+		t.Fatalf("first-read was not distinguished: limitations=%v output=%#v", legacy.Limitations, legacyOutput)
 	}
 }
-
 func TestRecoverRejectsMissingEndpointAndWrongBackendOffline(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -595,18 +586,18 @@ func TestSubmitPersistsSubmittingBeforePOSTForAllBackends(t *testing.T) {
 			t.Fatalf("final record = %#v", final)
 		}
 	})
-	t.Run("compute-plan", func(t *testing.T) {
+	t.Run("workflow", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: ok;\n")
-		planPath := filepath.Join(dir, "plan.yaml")
-		writeFileForTest(t, planPath, `kind: compute-plan
+		writeWorkflowPrograms(t, dir, "a")
+		workflowPath := filepath.Join(dir, "workflow.yaml")
+		writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
-name: submitting-plan
-tasks:
+name: submitting-workflow
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
 `)
-		artifactDir := filepath.Join(t.TempDir(), "plan")
+		artifactDir := filepath.Join(t.TempDir(), "workflow")
 		var captured runRecord
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -631,18 +622,18 @@ tasks:
 			}
 		}))
 		defer server.Close()
-		if out, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+		if out, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 			"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir); err != nil {
-			t.Fatalf("plan run error = %v; stdout=%s", err, out)
+			t.Fatalf("workflow run error = %v; stdout=%s", err, out)
 		}
 		if captured.Status != submissionSubmitting || len(captured.Tasks) != 1 ||
 			captured.Tasks[0].SubmissionStatus != submissionSubmitting || captured.Tasks[0].SessionID != "session-1" ||
 			captured.Tasks[0].JobID != "" {
-			t.Fatalf("plan record at POST = %#v", captured)
+			t.Fatalf("workflow record at POST = %#v", captured)
 		}
 		final := readAtPost(t, artifactDir)
 		if len(final.Tasks) != 1 || final.Tasks[0].JobID != "job-1" || final.Status != submissionRemoteTerminated {
-			t.Fatalf("final plan record = %#v", final)
+			t.Fatalf("final workflow record = %#v", final)
 		}
 	})
 	t.Run("batch-run", func(t *testing.T) {
@@ -936,7 +927,7 @@ func validLogPlaceholder(_ map[string]existenceProbeResult) string {
 	return "NOTE: done\nVIYA_CLI_FILEEXIST ANALYSIS=1\n"
 }
 
-func TestNoMountPlanExistenceEchoOrDuplicateBlocksDependent(t *testing.T) {
+func TestWorkflowNoMountExistenceEchoOrDuplicateBlocksDependent(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		logLines  string
@@ -948,32 +939,23 @@ func TestNoMountPlanExistenceEchoOrDuplicateBlocksDependent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeFileForTest(t, filepath.Join(dir, "project.yaml"), `kind: clinical-project
+			writeWorkflowPrograms(t, dir, "prepare", "dependent")
+			workflowPath := filepath.Join(dir, "workflow.yaml")
+			writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: gate
-storage:
-  - name: shared
-    serverRoot: /pubdata/project/gate
-`)
-			writeFileForTest(t, filepath.Join(dir, "sas", "prepare.sas"), "%put NOTE: prepare;\n")
-			writeFileForTest(t, filepath.Join(dir, "sas", "dependent.sas"), "%put NOTE: dependent;\n")
-			planPath := filepath.Join(dir, "plan.yaml")
-			writeFileForTest(t, planPath, `kind: compute-plan
-version: 1
-name: gate
-project: project.yaml
-tasks:
+root: /pubdata/project/gate
+steps:
   - id: prepare
-    program: {file: sas/prepare.sas}
+    program: prepare.sas
     outputs:
       - name: analysis
-        storage: shared
         path: work/analysis.csv
         role: intermediate
         verify: reference
   - id: dependent
-    needs: [prepare]
-    program: {file: sas/dependent.sas}
+    depends: [prepare]
+    program: dependent.sas
     inputs:
       - name: analysis
         from: prepare.analysis
@@ -1023,10 +1005,10 @@ tasks:
 				}
 			}))
 			defer server.Close()
-			out, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+			out, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 				"--base-url", server.URL, "--access-token", "t", "--artifact-dir", filepath.Join(t.TempDir(), "art"))
 			if err == nil {
-				t.Fatalf("plan run released dependent despite untrusted existence evidence: %s", out)
+				t.Fatalf("workflow run released dependent despite untrusted existence evidence: %s", out)
 			}
 			var result planRunResult
 			if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -1120,20 +1102,20 @@ raw:
 
 func TestRecoverArtifactWriteFailureDoesNotClaimPreservedEvidence(t *testing.T) {
 	dir := t.TempDir()
-	writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: ok;\n")
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
+	writeWorkflowPrograms(t, dir, "a")
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: artifact-fail
-tasks:
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
 `)
 	server, _ := newPlanMock(t, planMockOptions{})
 	artifactDir := filepath.Join(t.TempDir(), "run")
-	if out, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+	if out, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir); err != nil {
-		t.Fatalf("plan run error = %v; stdout=%s", err, out)
+		t.Fatalf("workflow run error = %v; stdout=%s", err, out)
 	}
 	recoveryDir := filepath.Join(t.TempDir(), "recover")
 	// Sabotage the task log destination by making log.txt a directory when the

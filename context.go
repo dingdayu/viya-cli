@@ -267,10 +267,15 @@ func newComputeCommand(ioStreams cliIO) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "compute",
 		Short: "Discover Compute contexts",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError{err: fmt.Errorf("unknown compute command %q; use `viya-cli workflow check|run` for multi-step SAS workflows", strings.Join(args, " "))}
+			}
+			return cmd.Help()
+		},
 	}
 	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
 	cmd.AddCommand(newComputeContextsCommand(ioStreams, opts))
-	cmd.AddCommand(newComputePlanCommand(ioStreams, opts))
 	return cmd
 }
 

@@ -36,7 +36,7 @@ only the draft job has Release write permission. Ordinary CI has neither.
 Find the draft under [GitHub Releases](https://github.com/dingdayu/viya-cli/releases).
 The draft job re-downloads its three assets, compares every byte against the
 signing job's artifact, and runs signature, checksum, version, commit,
-platform, compute-plan example and embedded Skill checks. The signing job tests
+platform, workflow example and embedded Skill checks. The signing job tests
 that altered bytes, a different bundle, and wrong repository/workflow/tag
 identities are rejected. Use the matching checkout and Cosign v3.0.5 for a
 maintainer's independent check:

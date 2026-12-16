@@ -16,7 +16,7 @@ mocks belong in this repository.
 - Visual Analytics `changeData` template derivation, structured binding checks,
   `plan --check`, and pending async preview references.
 - Exclusive/atomic output writes for plans, Studio, VA reports, and skill install.
-- Synthetic compute-plan SAS inputs, schemas, README/SKILL/llms updates, and
+- Synthetic SAS workflow inputs, schemas, README/SKILL/llms updates, and
   binary-level exit/JSON tests.
 - Read-only official `sas-viya` profile cache, `auth status`, endpoint/auth
   grouping, expiry and cross-environment checks.
@@ -24,7 +24,7 @@ mocks belong in this repository.
   session reuse where the deployment exposes a context link.
 - Batch return-code semantics, timeout/unknown-state file-set retention, expected
   ODS file collection with hashes, and separate deliverable status.
-- Versioned `compute plan check`/`run` DAG with explicit needs, named inputs,
+- Versioned single-file workflow DAG with explicit conditions, named inputs,
   offline preflight, isolated/shared sessions, output conflict checks, and
   failure blocking without resubmission.
 - Job Execution request submission (`job execute --request-id`), state update
@@ -43,7 +43,7 @@ mocks belong in this repository.
 - Resolved server/local path-conflict preflight, run-ID output namespaces,
   explicit fixed-reference outputs, per-output macro bindings, and
   empty/corrupt PDF/RTF rejection.
-- Compute plan execution/log-gate/artifact separation, input-contract gating,
+- Workflow execution/log-gate/artifact separation, input-contract gating,
   pod existence handoff, recovery-resource retention, and `--include-output`
   without default raw logs; diagnostics `logLine` vs verified source lines.
 - Durable run records/checkpoints before and after remote IDs, actual Batch
@@ -86,11 +86,11 @@ mocks belong in this repository.
   file channel for no-mount declared-output verification/recovery) while keeping
   the committed `go-viya v1.1.0` pin and no local replace.
 
-- Single-file `sas-workflow` v1 command (`workflow check/run`, `--target`),
-  conditions/diagnostic branches, automatic `inputs.from` dependency, controlled
-  upstream status bindings with shared-session stale resets, acceptance scope,
-  local delivery, workflow recovery, and preserved `compute-plan` regression
-  coverage.
+- Single-file `sas-workflow` v1 command (`workflow check/run`, `--target`) is
+  the only multi-step SAS orchestration entry. Covers trigger/skip/blocked/unknown conditions,
+  automatic `inputs.from`, rootless status bindings with shared-session resets,
+  trusted acceptance, persisted target/acceptance recovery, local delivery,
+  strict preflight validation, and directory writability checks.
 - Compute file identity full-path vs parent-directory+name deployment support
   with go-viya protocol tests; in-job CLI-managed directory preparation and
   verification for Compute and Batch NAS outputs; verify-vs-`deliver: local`
@@ -116,7 +116,7 @@ mocks belong in this repository.
   discovering/collecting the independent SAS log from verified job/file-set
   metadata and mapping `--rem-log-path` Pod paths, but the actual placement and
   NAS/Batch handoff still require deployment acceptance; Batch execution remains
-  separate from compute plans.
+  separate from single-file workflows.
 - Real SAS execution of the synthetic ODS programs and comparison of the same
   synthetic task with official `sas-viya` (error localization, no-resubmit
   recovery, traceable TFL evidence). Local mock/Go checks cover only CLI

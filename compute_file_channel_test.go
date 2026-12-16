@@ -63,7 +63,7 @@ func TestValidateComputeFileIdentitySupportsFullPathAndParentName(t *testing.T) 
 	}
 }
 
-func TestComputeFileReadChannelVerifiesPlanOutputWithoutMount(t *testing.T) {
+func TestComputeFileReadChannelVerifiesWorkflowOutputWithoutMount(t *testing.T) {
 	if !sdkTypeSupportsComputeFileRead() {
 		t.Skip("linked go-viya SDK does not expose Compute file reads; validate this contract under the candidate go.work")
 	}
@@ -105,21 +105,25 @@ func TestComputeFileReadChannelVerifiesPlanOutputWithoutMount(t *testing.T) {
 	}))
 	defer server.Close()
 	dir := t.TempDir()
-	projectPath := filepath.Join(dir, "project.yaml")
-	writeFileForTest(t, projectPath, `kind: clinical-project
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
-name: compute-file-channel
-storage:
-  - name: shared
-    serverRoot: /pubdata/demo
+name: channel
+root: /pubdata/demo
+steps:
+  - id: table
+    program:
+      file: table.sas
+    outputs:
+      - name: table
+        path: out/table.pdf
+        verify: bytes
 `)
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, "kind: compute-plan\nversion: 1\nname: channel\nproject: "+projectPath+"\ntasks:\n  - id: table\n    program: {file: table.sas}\n    outputs:\n      - name: table\n        storage: shared\n        path: out/table.pdf\n        verify: bytes\n")
 	writeFileForTest(t, filepath.Join(dir, "table.sas"), "%put NOTE: table;\n")
-	stdout, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+	stdout, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", filepath.Join(t.TempDir(), "art"))
 	if err != nil {
-		t.Fatalf("plan run error = %v; stdout=%s", err, stdout)
+		t.Fatalf("workflow run error = %v; stdout=%s", err, stdout)
 	}
 	var result planRunResult
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -136,7 +140,7 @@ storage:
 	}
 }
 
-func TestRecoverPlanOutputUsesComputeFileChannelWithoutMount(t *testing.T) {
+func TestRecoverWorkflowOutputUsesComputeFileChannelWithoutMount(t *testing.T) {
 	if !sdkTypeSupportsComputeFileRead() {
 		t.Skip("linked go-viya SDK does not expose Compute file reads; validate this contract under the candidate go.work")
 	}
@@ -165,18 +169,21 @@ func TestRecoverPlanOutputUsesComputeFileChannelWithoutMount(t *testing.T) {
 	}))
 	defer server.Close()
 	record := runRecord{
-		SchemaVersion: runRecordSchemaVersion, Kind: "compute-plan", Backend: "compute",
-		RunID: "plan-channel", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+		SchemaVersion: runRecordSchemaVersion, Kind: "sas-workflow", Backend: "compute",
+		RunID: "workflow-channel", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
 		Status: submissionRemoteTerminated, QCPolicy: "errors",
 		Environment: runEnvironment{Endpoint: server.URL, Backend: "compute"},
 		IDs:         runRecordIDs{SessionID: "session-1", JobID: "job-1"},
+		WorkflowScope: &runRecordWorkflowScope{
+			SelectedSteps: []string{"table"}, AcceptanceRequired: []string{"table.table"}, AcceptanceExplicit: true,
+		},
 		Tasks: []runRecordTask{{
 			ID: "table", SessionID: "session-1", JobID: "job-1", State: "completed",
 			Status: statusSucceeded, SubmissionStatus: submissionRemoteTerminated,
 			QCPolicy: "errors", JobConditionKnown: true,
 		}},
 		Outputs: []runRecordOutput{{
-			TaskID: "table", Name: "table", Storage: "shared", StorageRoot: "/pubdata/demo",
+			TaskID: "table", Name: "table", Storage: "root", StorageRoot: "/pubdata/demo",
 			DeclaredPath: "out/table.pdf", Path: "out/run-1/table.pdf",
 			ServerPath: "/pubdata/demo/out/run-1/table.pdf",
 			Role:       "deliverable", Verify: "bytes", Allocation: "run", Deliver: "local",

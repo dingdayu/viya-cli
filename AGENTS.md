@@ -10,15 +10,14 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
   the root build and install entry point working.
 - `auth.go`, `config.go`, `context.go`: credentials, profile selection, and
   Compute contexts. The official `sas-viya` profile cache is read-only.
-- `run.go`, `workflow_command.go`, `plan_command.go`, `plan_check.go`,
-  `plan_run.go`, `plan_delivery.go`, `session.go`: Compute execution, the
-  single-file `workflow` command, the preserved versioned compute-plan DAG,
-  directory preparation, SDK Compute file identity/reads, verify-vs-local
-  delivery, and recovery. `internal/plan` holds the pure DAG/schema logic;
-  `internal/workflow` parses `sas-workflow` v1 and normalizes it into that
-  shared plan without a second scheduler; `internal/project` holds the
-  machine-independent project manifest and storage mapping (including
-  segment-based client↔Pod path resolution). `workflow` and `compute plan` are
+- `run.go`, `workflow_command.go`, `plan_check.go`, `plan_run.go`,
+  `plan_delivery.go`, `session.go`: Compute execution, the single-file
+  `workflow` command (the only public multi-step SAS orchestrator), directory
+  preparation, SDK Compute file identity/reads, verify-vs-local delivery, and
+  recovery. `internal/plan` holds the pure normalized DAG/schema logic; `internal/workflow` parses `sas-workflow` v1 and
+  normalizes it into that shared plan without a second scheduler;
+  `internal/project` holds the machine-independent project manifest and storage
+  mapping (including segment-based client↔Pod path resolution). `workflow` is
   distinct from both Studio `.flw` and server-side Job Flow. Job Execution
   commands are registered in `commands.go`.
 - `batch.go`, `batch_log.go`, `batch_nas.go`, `deliverables.go`, `studio.go`,
@@ -41,21 +40,36 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
   CSV/XLSX discovery and resolved path-conflict checks (server/local aliases,
   writers, prefixes).
 - Root `*_test.go` files: local HTTP contracts and binary tests. `examples/`
-  contains synthetic inputs (`project.yaml`, `workflow.yaml`, `plan.yaml`,
-  `plan-reference.yaml`, `raw/`, `expected/`, `sas/`); `skills.go` embeds
-  `skills/clinical-stats/`. `synthetic_examples_test.go`,
+  contains synthetic inputs (`project.yaml`, `workflow.yaml`, `raw/`,
+  `expected/`, `sas/`). `skills.go` embeds `skills/clinical-stats/`. `synthetic_examples_test.go`,
   `clinical_delivery_test.go`, `workflow_test.go`,
-  `plan_delivery_test.go`, and `result_contract_test.go` cover the synthetic
-  drill, delivery gates, workflow conditions/status bindings/local delivery,
-  run records/recovery, and actual-output schema validation.
+  `workflow_convergence_test.go`, `plan_delivery_test.go`, and
+  `result_contract_test.go` cover the synthetic drill, delivery gates, workflow
+  conditions/acceptance/scope/recovery, run records/recovery, and actual-output
+  schema validation.
 
 ## Build and verify
 
-From the repo root, run `GOWORK=off go build -mod=readonly .` and
-`bash scripts/check.sh`. The latter is the Linux CI check and needs Go, Bash,
-and `jq`. Format changed Go files with `gofmt` and run `git diff --check`.
-See [CONTRIBUTING.md](CONTRIBUTING.md) for native checks, Issue/PR guidance,
-and the difference between mocked, platform, and target Viya verification.
+From the repo root, verify the published dependency with
+`GOWORK=off go build -mod=readonly .` and `bash scripts/check.sh`. The Linux CI
+script sets `GOWORK=off` internally, checks the SDK pin in `go.mod` (currently
+`go-viya v1.1.0`), and needs Go, Bash, and `jq`.
+
+For changes that use or affect unpublished SDK capabilities, also verify with
+the candidate SDK. Use `go env GOWORK` and
+`go list -m -json github.com/dingdayu/go-viya` to confirm that the workspace
+selects the intended local SDK checkout. If needed, set up a temporary
+workspace using [the candidate SDK instructions](docs/release.md#candidate-development-before-the-sdk-is-published).
+With that workspace active, run `go build ./...`, `go vet ./...`, and
+`go test -race -cover ./...` directly. Confirm that the relevant candidate-only
+tests run rather than skip, and report results for both dependency modes
+separately. Keep unpublished SDK capabilities optional so the published SDK
+build continues to work until the dependency is upgraded. Keep local `go.work`,
+`go.work.sum`, and local SDK replacements out of commits.
+
+Format changed Go files with `gofmt` and run `git diff --check`. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for native checks, Issue/PR guidance, and
+the difference between mocked, platform, and target Viya verification.
 
 ## Contracts and data
 

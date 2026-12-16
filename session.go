@@ -40,7 +40,7 @@ func newSessionCommand(ioStreams cliIO) *cobra.Command {
 		Short: "List, inspect, and reclaim Compute sessions",
 		Long: `List, inspect, and delete Compute sessions.
 
-run and compute plan delete the sessions they create unless --keep-session is set.
+run and workflow delete the sessions they create unless --keep-session is set.
 Use this command group to find and reclaim sessions that were intentionally
 kept, or sessions left behind by interrupted runs.`,
 	}

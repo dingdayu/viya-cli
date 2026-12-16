@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dingdayu/viya-cli/main/workflow.schema.json",
   "title": "viya-cli single-file SAS workflow",
-  "description": "Version 1 single-file SAS workflow. Steps have SAS-safe IDs; dependencies come only from depends conditions and inputs.from producer references. No directory scanning, loops, arbitrary expressions, templates, or automatic retries.",
+  "description": "Version 1 single-file SAS workflow. Steps have SAS-safe IDs; dependencies come only from depends conditions and inputs.from producer references. IDs are case-insensitively unique and must keep generated VIYA_STEP_* status bindings within SAS name limits. No directory scanning, loops, arbitrary expressions, templates, or automatic retries.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -78,7 +78,8 @@
         "properties": {
           "name": {
             "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "maxLength": 21
           },
           "path": {
             "type": "string",
@@ -111,9 +112,10 @@
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[^\\s]+$"
           },
-          "description": "Required named outputs as step.output references for overall delivery acceptance."
+          "description": "Required named outputs as step.output references for overall delivery acceptance. Explicit items are never silently dropped; --target narrows the effective list only as shown by check/run/record."
         }
-      }
+      },
+      "description": "Required named outputs for overall delivery acceptance. A required output must have trusted verified existence/bytes evidence; outputs of a condition branch that was not triggered are missing if explicitly required. Without acceptance.required, non-intermediate outputs of selected steps are the default acceptance set, excluding condition branches not triggered by design."
     }
   },
   "$defs": {
@@ -181,7 +183,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 21
         },
         "from": {
           "type": "string",
@@ -249,7 +252,8 @@
         "id": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "description": "SAS-safe step ID (no dots or separators)."
+          "description": "SAS-safe step ID (no dots or separators), case-insensitively unique; generated VIYA_STEP_<ID>_EXECUTION/_GATE/_ARTIFACTS macro names must be valid SAS names (maximum 32 characters, so ID length is at most 12).",
+          "maxLength": 12
         },
         "name": {
           "type": "string"

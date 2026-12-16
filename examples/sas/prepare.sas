@@ -1,4 +1,4 @@
-/* Synthetic input preparation for the compute-plan diamond example.
+/* Synthetic input preparation for the single-file workflow example.
  * No real study data, tenant URL, or credentials belong in this file.
  *
  * The plan binds &VIYA_INPUT_RAW_DEMOGRAPHICS and &VIYA_INPUT_RAW_VISITS to

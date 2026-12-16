@@ -147,39 +147,51 @@ type runRecordTask struct {
 // remote resources are created and updated as soon as IDs are known. It is the
 // input for read-only recovery and binds recovery to the original endpoint,
 // backend, plan/project, and IDs.
+// runRecordWorkflowScope persists the selected workflow scope and effective
+// acceptance set so read-only recovery does not depend on the original YAML
+// still existing on the recovery machine. A nil pointer on an older
+// sas-workflow record means this information was not recorded.
+type runRecordWorkflowScope struct {
+	Target             string   `json:"target,omitempty"`
+	SelectedSteps      []string `json:"selectedSteps"`
+	AcceptanceRequired []string `json:"acceptanceRequired"`
+	AcceptanceExplicit bool     `json:"acceptanceExplicit,omitempty"`
+}
+
 type runRecord struct {
-	SchemaVersion      int               `json:"schemaVersion"`
-	Kind               string            `json:"kind"`
-	RunID              string            `json:"runId,omitempty"`
-	CreatedAt          string            `json:"createdAt"`
-	UpdatedAt          string            `json:"updatedAt"`
-	Backend            string            `json:"backend"`
-	Status             string            `json:"status"`
-	Phase              string            `json:"phase,omitempty"`
-	ErrorCode          string            `json:"errorCode,omitempty"`
-	Error              string            `json:"error,omitempty"`
-	Environment        runEnvironment    `json:"environment"`
-	Source             runSource         `json:"source"`
-	IDs                runRecordIDs      `json:"ids"`
-	Tasks              []runRecordTask   `json:"tasks,omitempty"`
-	Outputs            []runRecordOutput `json:"outputs,omitempty"`
-	ExpectedFiles      []string          `json:"expectedFiles,omitempty"`
-	ExpectNAS          []runRecordOutput `json:"expectedNasOutputs,omitempty"`
-	LogFile            string            `json:"logFile,omitempty"`
-	SourceVerification string            `json:"sourceVerification,omitempty"`
-	FormalDelivery     bool              `json:"formalDelivery,omitempty"`
-	LogNAS             *runRecordOutput  `json:"logNasOutput,omitempty"`
-	Inputs             map[string]string `json:"inputs,omitempty"`
-	NextStep           string            `json:"nextStep,omitempty"`
-	Warnings           []string          `json:"warnings,omitempty"`
-	ArtifactDir        string            `json:"artifactDir,omitempty"`
-	State              string            `json:"remoteState,omitempty"`
-	InputSHA256        string            `json:"inputSha256,omitempty"`
-	LogSHA256          string            `json:"logSha256,omitempty"`
-	QCPolicy           string            `json:"qcPolicy,omitempty"`
-	JobConditionKnown  bool              `json:"jobConditionKnown,omitempty"`
-	JobConditionCode   int               `json:"jobConditionCode,omitempty"`
-	SYSCC              *int              `json:"syscc,omitempty"`
+	SchemaVersion      int                     `json:"schemaVersion"`
+	Kind               string                  `json:"kind"`
+	RunID              string                  `json:"runId,omitempty"`
+	CreatedAt          string                  `json:"createdAt"`
+	UpdatedAt          string                  `json:"updatedAt"`
+	Backend            string                  `json:"backend"`
+	Status             string                  `json:"status"`
+	Phase              string                  `json:"phase,omitempty"`
+	ErrorCode          string                  `json:"errorCode,omitempty"`
+	Error              string                  `json:"error,omitempty"`
+	Environment        runEnvironment          `json:"environment"`
+	Source             runSource               `json:"source"`
+	IDs                runRecordIDs            `json:"ids"`
+	Tasks              []runRecordTask         `json:"tasks,omitempty"`
+	Outputs            []runRecordOutput       `json:"outputs,omitempty"`
+	ExpectedFiles      []string                `json:"expectedFiles,omitempty"`
+	ExpectNAS          []runRecordOutput       `json:"expectedNasOutputs,omitempty"`
+	LogFile            string                  `json:"logFile,omitempty"`
+	SourceVerification string                  `json:"sourceVerification,omitempty"`
+	FormalDelivery     bool                    `json:"formalDelivery,omitempty"`
+	LogNAS             *runRecordOutput        `json:"logNasOutput,omitempty"`
+	Inputs             map[string]string       `json:"inputs,omitempty"`
+	NextStep           string                  `json:"nextStep,omitempty"`
+	Warnings           []string                `json:"warnings,omitempty"`
+	ArtifactDir        string                  `json:"artifactDir,omitempty"`
+	State              string                  `json:"remoteState,omitempty"`
+	InputSHA256        string                  `json:"inputSha256,omitempty"`
+	LogSHA256          string                  `json:"logSha256,omitempty"`
+	QCPolicy           string                  `json:"qcPolicy,omitempty"`
+	WorkflowScope      *runRecordWorkflowScope `json:"workflowScope,omitempty"`
+	JobConditionKnown  bool                    `json:"jobConditionKnown,omitempty"`
+	JobConditionCode   int                     `json:"jobConditionCode,omitempty"`
+	SYSCC              *int                    `json:"syscc,omitempty"`
 }
 
 // runRecorder serializes durable record updates for one operation.
@@ -345,7 +357,7 @@ func loadRunRecord(path string) (runRecord, string, error) {
 		return record, recordPath, fmt.Errorf("run record %s is missing its operation kind or backend", recordPath)
 	}
 	expectedBackend := map[string]string{
-		"run": "compute", "compute-plan": "compute", "sas-workflow": "compute",
+		"run": "compute", "sas-workflow": "compute",
 		"batch-run": "batch", "batch-collect": "batch",
 		"job-execute": "job-execution",
 	}[record.Kind]

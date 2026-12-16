@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/dingdayu/viya-cli/internal/project"
 	"github.com/spf13/cobra"
@@ -66,6 +67,12 @@ func newProjectCommand(ioStreams cliIO) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
 		Short: "Inspect a machine-independent clinical project manifest",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError{err: fmt.Errorf("unknown project command %q; use `viya-cli workflow check|run` for multi-step SAS workflows", strings.Join(args, " "))}
+			}
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(newProjectCheckCommand(ioStreams))
 	return cmd
@@ -114,7 +121,7 @@ metadata only. It does not read, preview, or upload study data.`,
 					"raw data is referenced, never embedded or uploaded implicitly",
 					"data discovery is row-free (field names, types, labels when present, missing counts); record values are never returned",
 					"manifest declaration, local observation, and uncheckable remote data are reported separately",
-					"Batch execution is separate from compute plan execution",
+					"Batch execution is separate from workflow execution",
 				},
 			}
 			result.OK = err == nil

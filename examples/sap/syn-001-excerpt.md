@@ -1,7 +1,7 @@
 # Synthetic SAP excerpt (SYN-001)
 
 This is a synthetic, non-clinical document for demonstrating the viya-cli
-project, compute-plan, TFL, and review workflow. It contains no real study data.
+project, workflow, TFL, and review workflow. It contains no real study data.
 
 - Protocol: SYN-001
 - SAP version: 1.0

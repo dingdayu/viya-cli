@@ -95,6 +95,7 @@ type planTaskResult struct {
 	Outputs           []planOutputResult `json:"outputs,omitempty"`
 	BlockedBy         []string           `json:"blockedBy,omitempty"`
 	BlockedInputs     []string           `json:"blockedInputs,omitempty"`
+	NotTriggeredBy    []string           `json:"notTriggeredBy,omitempty"`
 	Warnings          []string           `json:"warnings,omitempty"`
 	Error             string             `json:"error,omitempty"`
 	ErrorCode         string             `json:"errorCode,omitempty"`
@@ -157,14 +158,12 @@ type planReviewResult struct {
 type planRunOptions struct {
 	cfg           cliConfig
 	file          string
-	projectFile   string
 	artifactDir   string
 	mounts        []project.Mount
 	maxParallel   int
 	qc            string
 	includeOutput bool
 	keepSession   bool
-	workflow      bool
 	target        string
 }
 
@@ -277,30 +276,26 @@ type planRunner struct {
 	outputs       map[string]map[string]planResolvedOutput
 	storageRoots  map[string]string
 
-	sessionMu    sync.Mutex
-	shared       map[string]planSessionInfo
-	locks        map[string]*sync.Mutex
-	recordMu     sync.Mutex
-	recordFailed error
+	sessionMu     sync.Mutex
+	shared        map[string]planSessionInfo
+	locks         map[string]*sync.Mutex
+	recordMu      sync.Mutex
+	recordFailed  error
+	outputLocks   map[string]*sync.Mutex
+	outputLocksMu sync.Mutex
 }
 
 func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (planRunResult, error) {
 	check, loaded, manifest, mounts, err := checkPlan(planCheckOptions{
 		file:        opts.file,
-		project:     opts.projectFile,
 		mounts:      opts.mounts,
 		qc:          opts.qc,
 		maxParallel: opts.maxParallel,
-		workflow:    opts.workflow,
 		target:      opts.target,
 	})
 	resultKind := check.Kind
 	if resultKind == "" {
-		if opts.workflow {
-			resultKind = plan.KindWorkflow
-		} else {
-			resultKind = plan.Kind
-		}
+		resultKind = plan.Kind
 	}
 	failure := planRunResult{
 		SchemaVersion:    cliResultSchemaVersion,
@@ -325,9 +320,6 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		failure.Kind = loaded.Kind
 		failure.OK = false
 		failure.Error = "workflow preflight failed: " + planIssueMessages(check.Issues)
-		if loaded.Kind != plan.KindWorkflow {
-			failure.Error = "plan preflight failed: " + planIssueMessages(check.Issues)
-		}
 		failure.ErrorCode = "preflight.failed"
 		failure.Phase = "preflight"
 		return failure, writePlanRunOutput(ioStreams.stdout, opts.cfg.Output, failure, 2)
@@ -422,6 +414,14 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		}
 		record.Tasks = planRecordTasks(loaded, resolvedOutputs)
 		record.Outputs = planRecordOutputs(resolvedOutputs)
+		if loaded.Kind == plan.Kind {
+			record.WorkflowScope = &runRecordWorkflowScope{
+				Target:             strings.TrimSpace(opts.target),
+				SelectedSteps:      selectedTaskIDs(loaded.Tasks),
+				AcceptanceRequired: effectiveWorkflowAcceptance(loaded),
+				AcceptanceExplicit: loaded.AcceptanceExplicit || len(loaded.Acceptance) > 0,
+			}
+		}
 	})
 
 	client, ctx, cancel, cfg, err := newConfiguredClientContext(parent, opts.cfg)
@@ -517,6 +517,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		storageRoots:  projectStorageRoots(manifest),
 		shared:        map[string]planSessionInfo{},
 		locks:         map[string]*sync.Mutex{},
+		outputLocks:   map[string]*sync.Mutex{},
 	}
 	graph, graphErr := plan.BuildGraph(loaded.Tasks)
 	if graphErr != nil {
@@ -541,20 +542,32 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		}
 		if stopReason != "" {
 			for _, id := range level {
-				results[id] = planTaskResult{ID: id, Name: byID[id].Name, Status: statusNotStarted, SessionMode: planTaskSessionMode(loaded, byID[id]), QC: qcSummary{Policy: effectivePlanQC(loaded, byID[id], opts.qc, projectQC), Status: qcNotRun}, Error: "not dispatched: " + stopReason, ErrorCode: "plan.not_dispatched"}
+				results[id] = planTaskResult{ID: id, Name: byID[id].Name, Status: statusNotStarted, SessionMode: planTaskSessionMode(loaded, byID[id]), QC: qcSummary{Policy: effectivePlanQC(loaded, byID[id], opts.qc, projectQC), Status: qcNotRun}, Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}, Error: "not dispatched: " + stopReason, ErrorCode: "plan.not_dispatched"}
 			}
 			continue
 		}
 		pending := make([]plan.Task, 0, len(level))
 		for _, id := range level {
 			task := byID[id]
-			var blockedBy []string
-			if loaded.Kind == plan.KindWorkflow {
-				blockedBy = conditionBlockers(task, results)
-			} else {
-				blockedBy = failedNeeds(task, results)
+			blockedBy, notTriggeredBy := evaluateWorkflowConditions(task, results)
+			var inputProblems []string
+			if len(notTriggeredBy) == 0 {
+				inputProblems = runner.inputBlockers(task, results)
 			}
-			inputProblems := runner.inputBlockers(task, results)
+			if len(blockedBy) == 0 && len(notTriggeredBy) > 0 {
+				results[id] = planTaskResult{
+					ID:             id,
+					Name:           task.Name,
+					SessionMode:    planTaskSessionMode(loaded, task),
+					Status:         statusSkipped,
+					NotTriggeredBy: notTriggeredBy,
+					QC:             qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun},
+					Evidence:       evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+					Error:          "condition not triggered by design: " + strings.Join(notTriggeredBy, ", "),
+					ErrorCode:      "workflow.condition_not_triggered",
+				}
+				continue
+			}
 			if len(blockedBy) > 0 || len(inputProblems) > 0 {
 				blockedInputs := make([]string, 0, len(inputProblems))
 				for _, problem := range inputProblems {
@@ -568,13 +581,11 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 					messageParts = append(messageParts, "required input not satisfied: "+strings.Join(blockedInputs, "; "))
 				}
 				errorCode := "plan.blocked"
-				if loaded.Kind == plan.KindWorkflow {
-					switch {
-					case len(blockedBy) > 0:
-						errorCode = "workflow.condition_unmet"
-					case len(blockedInputs) > 0:
-						errorCode = "workflow.input_missing"
-					}
+				switch {
+				case len(blockedBy) > 0:
+					errorCode = "workflow.condition_unmet"
+				case len(blockedInputs) > 0:
+					errorCode = "workflow.input_missing"
 				}
 				results[id] = planTaskResult{
 					ID:            id,
@@ -584,6 +595,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 					BlockedBy:     blockedBy,
 					BlockedInputs: blockedInputs,
 					QC:            qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun},
+					Evidence:      evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
 					Error:         strings.Join(messageParts, "; "),
 					ErrorCode:     errorCode,
 				}
@@ -604,7 +616,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 			go func(task plan.Task) {
 				defer wg.Done()
 				if ctx.Err() != nil {
-					result := planTaskResult{ID: task.ID, Name: task.Name, Status: statusNotStarted, SessionMode: planTaskSessionMode(loaded, task), QC: qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun}, Error: "not dispatched: local run stopped"}
+					result := planTaskResult{ID: task.ID, Name: task.Name, Status: statusNotStarted, SessionMode: planTaskSessionMode(loaded, task), QC: qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun}, Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}, Error: "not dispatched: local run stopped"}
 					mu.Lock()
 					results[task.ID] = result
 					mu.Unlock()
@@ -613,14 +625,16 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 				select {
 				case sem <- struct{}{}:
 				case <-ctx.Done():
-					result := planTaskResult{ID: task.ID, Name: task.Name, Status: statusNotStarted, SessionMode: planTaskSessionMode(loaded, task), QC: qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun}, Error: "not dispatched: local run stopped"}
+					result := planTaskResult{ID: task.ID, Name: task.Name, Status: statusNotStarted, SessionMode: planTaskSessionMode(loaded, task), QC: qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun}, Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}, Error: "not dispatched: local run stopped"}
 					mu.Lock()
 					results[task.ID] = result
 					mu.Unlock()
 					return
 				}
 				defer func() { <-sem }()
+				releaseOutputLocks := runner.lockTaskOutputDirectories(task)
 				result := runner.runTask(ctx, task, priorResults)
+				releaseOutputLocks()
 				mu.Lock()
 				results[task.ID] = result
 				mu.Unlock()
@@ -1042,11 +1056,16 @@ func workflowTaskFailed(result planTaskResult) bool {
 	}
 }
 
-func conditionBlockers(task plan.Task, results map[string]planTaskResult) []string {
+// evaluateWorkflowConditions resolves explicit AND conditions into three
+// outcomes: satisfied (run), not_triggered (diagnostic condition designed not
+// to match, e.g. A.Failed when A succeeded), and blocked (upstream failed,
+// unknown, or not yet decided; upstream unknown is never treated as failed).
+// Implicit inputs.from edges are reported by inputBlockers with the same
+// success constraint and the specific output handoff requirement.
+func evaluateWorkflowConditions(task plan.Task, results map[string]planTaskResult) (blocked, notTriggered []string) {
 	if len(task.Conditions) == 0 {
-		return failedNeeds(task, results)
+		return failedNeeds(task, results), nil
 	}
-	var blocked []string
 	for _, condition := range task.Conditions {
 		if condition.Implicit {
 			// inputs.from creates both a graph edge and an input handoff
@@ -1057,31 +1076,44 @@ func conditionBlockers(task plan.Task, results map[string]planTaskResult) []stri
 		}
 		result, exists := results[condition.Task]
 		description := condition.Task
-		matched := false
+		if condition.On == plan.ConditionFailed {
+			description += ".Failed"
+		}
+		if !exists {
+			blocked = append(blocked, description)
+			continue
+		}
+		if result.Status == statusSkipped {
+			notTriggered = append(notTriggered, description)
+			continue
+		}
 		switch condition.On {
 		case plan.ConditionFailed:
-			description += ".Failed"
-			if exists {
-				matched = workflowTaskFailed(result)
+			if workflowTaskFailed(result) {
+				continue
 			}
+			if workflowTaskSucceeded(result) {
+				notTriggered = append(notTriggered, description)
+				continue
+			}
+			blocked = append(blocked, description)
 		default:
-			if exists {
-				matched = workflowTaskSucceeded(result)
+			if workflowTaskSucceeded(result) {
+				continue
 			}
-		}
-		if !matched {
 			blocked = append(blocked, description)
 		}
 	}
 	sort.Strings(blocked)
-	return blocked
+	sort.Strings(notTriggered)
+	return blocked, notTriggered
 }
 
 func workflowExecutionBindingValue(result planTaskResult) string {
 	switch result.Status {
 	case statusBlocked:
 		return "blocked"
-	case statusNotStarted:
+	case statusNotStarted, statusSkipped:
 		return "not_started"
 	}
 	switch strings.ToLower(strings.TrimSpace(result.ExecutionStatus)) {
@@ -1126,7 +1158,7 @@ func workflowArtifactBindingValue(result planTaskResult) string {
 	case "not_declared":
 		return "not_declared"
 	default:
-		if result.Status == statusNotStarted || result.Status == statusBlocked {
+		if result.Status == statusNotStarted || result.Status == statusBlocked || result.Status == statusSkipped {
 			return "not_evaluated"
 		}
 		return "incomplete"
@@ -1325,7 +1357,7 @@ func planRecordSubmissionStatus(ctx context.Context, tasks []planTaskResult) str
 			anyUnknown = true
 		}
 		switch {
-		case task.Status == statusNotStarted || task.Status == statusBlocked:
+		case task.Status == statusNotStarted || task.Status == statusBlocked || task.Status == statusSkipped:
 			continue
 		case task.JobID == "" && (task.Status == statusFailed || task.Status == statusUnknown) && task.Session != "" && task.SubmissionStatus != submissionNotSubmitted && task.SubmissionStatus != submissionRejected:
 			anyUnknown = true
@@ -1408,8 +1440,8 @@ func (r *planRunner) inputBlockers(task plan.Task, results map[string]planTaskRe
 			problems = append(problems, fmt.Sprintf("%s depends on %s, which has not run", input.Name, input.From))
 			continue
 		}
-		if producerResult.Status != statusSucceeded && producerResult.Status != statusWarning {
-			problems = append(problems, fmt.Sprintf("%s depends on %s, which is %s", input.Name, input.From, producerResult.Status))
+		if !workflowTaskSucceeded(producerResult) {
+			problems = append(problems, fmt.Sprintf("%s depends on %s, which did not satisfy its success condition (status %s)", input.Name, input.From, producerResult.Status))
 			continue
 		}
 		var matched *planOutputResult
@@ -1446,24 +1478,46 @@ func aggregatePlanStatus(ctx context.Context, tasks []planTaskResult) string {
 		}
 		return statusCanceled
 	}
-	status := statusSucceeded
+	var anyFailed, anyUnknown, anyBlocked, anyNotStarted, anyPooledCancel, anyWarning bool
+	anySucceeded := false
 	for _, task := range tasks {
 		switch task.Status {
 		case statusFailed:
-			return statusFailed
+			anyFailed = true
 		case statusWarning:
-			if status == statusSucceeded {
-				status = statusWarning
-			}
+			anyWarning = true
+		case statusSucceeded:
+			anySucceeded = true
 		case statusCanceled, statusTimedOut:
-			status = statusCanceled
-		case statusUnknown, statusBlocked, statusNotStarted:
-			if status != statusCanceled {
-				status = statusUnknown
-			}
+			anyPooledCancel = true
+		case statusUnknown:
+			anyUnknown = true
+		case statusBlocked:
+			anyBlocked = true
+		case statusNotStarted:
+			anyNotStarted = true
+		case statusSkipped:
+			// A condition not triggered by design is not a failure.
 		}
 	}
-	return status
+	switch {
+	case anyFailed:
+		return statusFailed
+	case anyPooledCancel:
+		return statusCanceled
+	case anyUnknown:
+		return statusUnknown
+	case anyBlocked:
+		return statusBlocked
+	case anyNotStarted:
+		return statusNotStarted
+	case anyWarning:
+		return statusWarning
+	case anySucceeded:
+		return statusSucceeded
+	default:
+		return statusSucceeded
+	}
 }
 
 func aggregatePlanQC(loaded plan.Plan, tasks []planTaskResult, override string) qcSummary {
@@ -1474,6 +1528,9 @@ func aggregatePlanQC(loaded plan.Plan, tasks []planTaskResult, override string) 
 	summary := qcSummary{Policy: policy, Status: qcNotRun}
 	seenPolicy := map[string]struct{}{}
 	for _, task := range tasks {
+		if task.Status == statusSkipped {
+			continue
+		}
 		seenPolicy[task.QC.Policy] = struct{}{}
 		summary.Errors += task.QC.Errors
 		summary.Warnings += task.QC.Warnings
@@ -1501,9 +1558,30 @@ func aggregatePlanQC(loaded plan.Plan, tasks []planTaskResult, override string) 
 	return summary
 }
 
+// effectiveWorkflowAcceptance returns the acceptance refs in effect for the
+// current (possibly --target filtered) workflow scope. Explicit
+// acceptance.required is never dropped silently; without it, non-intermediate
+// outputs of the selected steps are the default acceptance set.
+func effectiveWorkflowAcceptance(loaded plan.Plan) []string {
+	if loaded.AcceptanceExplicit || len(loaded.Acceptance) > 0 {
+		return append([]string{}, loaded.Acceptance...)
+	}
+	refs := []string{}
+	for _, task := range loaded.Tasks {
+		for _, output := range task.Outputs {
+			if output.Role == plan.RoleIntermediate {
+				continue
+			}
+			refs = append(refs, task.ID+"."+output.Name)
+		}
+	}
+	return refs
+}
+
 func aggregatePlanDeliverables(loaded plan.Plan, tasks []planTaskResult) deliverableBundle {
+	explicit := len(loaded.Acceptance) > 0 || loaded.AcceptanceExplicit
 	requiredRefs := map[string]struct{}{}
-	if loaded.Kind == plan.KindWorkflow && len(loaded.Acceptance) > 0 {
+	if explicit {
 		for _, ref := range loaded.Acceptance {
 			requiredRefs[ref] = struct{}{}
 		}
@@ -1512,15 +1590,28 @@ func aggregatePlanDeliverables(loaded plan.Plan, tasks []planTaskResult) deliver
 		taskID string
 		output plan.Output
 	}
+	resultsByTask := map[string]planTaskResult{}
+	for _, task := range tasks {
+		resultsByTask[task.ID] = task
+	}
 	var selected []wanted
 	for _, task := range loaded.Tasks {
+		result := resultsByTask[task.ID]
 		for _, output := range task.Outputs {
-			if len(requiredRefs) > 0 {
+			if explicit {
 				if _, ok := requiredRefs[task.ID+"."+output.Name]; !ok {
 					continue
 				}
-			} else if output.Role == plan.RoleIntermediate {
-				continue
+			} else {
+				if output.Role == plan.RoleIntermediate {
+					continue
+				}
+				// A diagnostic branch whose condition was not triggered by
+				// design is not an expected deliverable unless explicitly
+				// listed in acceptance.required.
+				if result.Status == statusSkipped {
+					continue
+				}
 			}
 			selected = append(selected, wanted{taskID: task.ID, output: output})
 		}
@@ -1530,10 +1621,6 @@ func aggregatePlanDeliverables(loaded plan.Plan, tasks []planTaskResult) deliver
 	}
 	bundle := deliverableBundle{Status: deliverableIncomplete, Expected: len(selected)}
 	allReference := true
-	resultsByTask := map[string]planTaskResult{}
-	for _, task := range tasks {
-		resultsByTask[task.ID] = task
-	}
 	for _, item := range selected {
 		task := resultsByTask[item.taskID]
 		var matched *planOutputResult
@@ -1586,6 +1673,13 @@ func aggregatePlanDeliverables(loaded plan.Plan, tasks []planTaskResult) deliver
 			bundle.Collected++
 			allReference = false
 		case planDeliverableReference:
+			if !output.HandoffReady {
+				entry.Status = deliverableIncomplete
+				entry.Error = firstNonEmpty(output.Error, "reference path has no trusted existence evidence; required acceptance cannot be satisfied")
+				bundle.Missing++
+				allReference = false
+				break
+			}
 			entry.Status = planDeliverableReference
 			if entry.Verification == "" {
 				entry.Verification = "reference-only"
@@ -1614,7 +1708,7 @@ func aggregatePlanDeliverables(loaded plan.Plan, tasks []planTaskResult) deliver
 		bundle.Status = deliverableIncomplete
 	}
 	if bundle.Status == planDeliverableReference {
-		bundle.Reason = "outputs were recorded as remote references; their bytes were not read"
+		bundle.Reason = "outputs were recorded as remote references with existence checks; their bytes were not read"
 	}
 	return bundle
 }
@@ -1797,7 +1891,7 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task, priorResults m
 			macroValues["VIYA_OUTPUT_DIR"] = dir
 		}
 	}
-	if r.loaded.Kind == plan.KindWorkflow && r.manifest != nil {
+	if r.manifest != nil {
 		for _, input := range r.loaded.WorkflowInputs {
 			location, resolveErr := r.manifest.Resolve(input.Storage, input.Path, r.mounts)
 			if resolveErr != nil {
@@ -1809,16 +1903,18 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task, priorResults m
 			}
 			macroValues["VIYA_INPUT_"+strings.ToUpper(input.Name)] = location.ServerPath
 		}
-		for _, condition := range task.Conditions {
-			upstream, exists := priorResults[condition.Task]
-			if !exists {
-				continue
-			}
-			prefix := "VIYA_STEP_" + strings.ToUpper(condition.Task)
-			macroValues[prefix+"_EXECUTION"] = workflowExecutionBindingValue(upstream)
-			macroValues[prefix+"_GATE"] = workflowGateBindingValue(upstream)
-			macroValues[prefix+"_ARTIFACTS"] = workflowArtifactBindingValue(upstream)
+	}
+	// Declared upstream status bindings do not depend on a workflow root or
+	// project manifest: a rootless script chain still receives them.
+	for _, condition := range task.Conditions {
+		upstream, exists := priorResults[condition.Task]
+		if !exists {
+			continue
 		}
+		prefix := "VIYA_STEP_" + strings.ToUpper(condition.Task)
+		macroValues[prefix+"_EXECUTION"] = workflowExecutionBindingValue(upstream)
+		macroValues[prefix+"_GATE"] = workflowGateBindingValue(upstream)
+		macroValues[prefix+"_ARTIFACTS"] = workflowArtifactBindingValue(upstream)
 	}
 	inputPaths, inputErr := r.inputPaths(task)
 	if inputErr != nil {
@@ -2081,8 +2177,9 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task, priorResults m
 		case planDeliverableReference:
 			anyReference = true
 			allVerified = false
-			if output.Role == plan.RoleIntermediate && !output.HandoffReady {
+			if !output.HandoffReady {
 				failedOutputs = true
+				result.Warnings = append(result.Warnings, fmt.Sprintf("declared output %s is a reference without trusted existence evidence: %s", output.Name, firstNonEmpty(output.Error, output.ServerPath)))
 			}
 		default:
 			allVerified = false
@@ -2113,12 +2210,12 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task, priorResults m
 				}
 				if output.DeliveryStatus == "failed" {
 					result.ErrorCode = "plan.delivery_failed"
-					first = "local delivery for declared output " + output.Name + " failed: " + output.Error
+					first = "local delivery for declared output " + output.Name + " failed after byte verification: " + output.Error
 				}
 				break
 			}
-			if output.Role == plan.RoleIntermediate && output.Status == planDeliverableReference && !output.HandoffReady {
-				first = "declared output " + output.Name + " (handoff unverified): " + firstNonEmpty(output.Error, output.ServerPath)
+			if output.Status == planDeliverableReference && !output.HandoffReady {
+				first = "declared output " + output.Name + " (existence/handoff unverified): " + firstNonEmpty(output.Error, output.ServerPath)
 				result.ErrorCode = "plan.handoff_unverified"
 				break
 			}
@@ -2417,16 +2514,14 @@ func planBindingResetNames(loaded plan.Plan) []string {
 			}
 		}
 	}
-	if loaded.Kind == plan.KindWorkflow {
-		for _, input := range loaded.WorkflowInputs {
-			add("VIYA_INPUT_" + strings.ToUpper(input.Name))
-		}
-		for _, task := range loaded.Tasks {
-			prefix := "VIYA_STEP_" + strings.ToUpper(task.ID)
-			add(prefix + "_EXECUTION")
-			add(prefix + "_GATE")
-			add(prefix + "_ARTIFACTS")
-		}
+	for _, input := range loaded.WorkflowInputs {
+		add("VIYA_INPUT_" + strings.ToUpper(input.Name))
+	}
+	for _, task := range loaded.Tasks {
+		prefix := "VIYA_STEP_" + strings.ToUpper(task.ID)
+		add(prefix + "_EXECUTION")
+		add(prefix + "_GATE")
+		add(prefix + "_ARTIFACTS")
 	}
 	return names
 }
@@ -2450,6 +2545,63 @@ func (r *planRunner) sharedSession(ctx context.Context, group string) (planSessi
 	}
 	r.shared[group] = info
 	return info, nil
+}
+
+// lockTaskOutputDirectories serializes steps that share a CLI-managed output
+// directory so parallel jobs do not race while creating the same directory.
+func (r *planRunner) lockTaskOutputDirectories(task plan.Task) func() {
+	dirSet := map[string]struct{}{}
+	for _, output := range r.outputs[task.ID] {
+		if output.Allocation != plan.AllocationRun || output.ServerPath == "" || output.StorageRoot == "" {
+			continue
+		}
+		dir := posixDir(output.ServerPath)
+		rel, ok := serverPathWithinRoot(dir, output.StorageRoot)
+		if !ok || rel == "." {
+			dirSet[dir] = struct{}{}
+			continue
+		}
+		root := strings.TrimSuffix(output.StorageRoot, "/")
+		if output.StorageRoot == "/" {
+			root = ""
+		}
+		segments := strings.Split(rel, "/")
+		for index := 1; index <= len(segments); index++ {
+			dirSet[root+"/"+strings.Join(segments[:index], "/")] = struct{}{}
+		}
+	}
+	dirs := make([]string, 0, len(dirSet))
+	for dir := range dirSet {
+		dirs = append(dirs, dir)
+	}
+	if len(dirs) == 0 {
+		return func() {}
+	}
+	sort.Strings(dirs)
+	locks := make([]*sync.Mutex, 0, len(dirs))
+	var previous string
+	for _, dir := range dirs {
+		if dir == previous {
+			continue
+		}
+		previous = dir
+		r.outputLocksMu.Lock()
+		lock := r.outputLocks[dir]
+		if lock == nil {
+			lock = &sync.Mutex{}
+			r.outputLocks[dir] = lock
+		}
+		r.outputLocksMu.Unlock()
+		locks = append(locks, lock)
+	}
+	for _, lock := range locks {
+		lock.Lock()
+	}
+	return func() {
+		for index := len(locks) - 1; index >= 0; index-- {
+			locks[index].Unlock()
+		}
+	}
 }
 
 func (r *planRunner) lockSession(group string) func() {
@@ -2589,7 +2741,7 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 				saved, err := saveLocalDelivery(r.artifactDir, rel, content)
 				if err != nil {
 					entry.Status = deliverableUnreadable
-					entry.Verification = "local-delivery-write-failed"
+					entry.Verification = "bytes-verified-local-delivery-write-failed"
 					entry.DeliveryStatus = "failed"
 					entry.HandoffReady = false
 					entry.Error = err.Error()
@@ -2763,7 +2915,7 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 				content, readErr := readLocalOutputBytes(resolved.LocalPath, maxBatchDeliverableBytes)
 				if readErr != nil {
 					entry.Status = deliverableUnreadable
-					entry.Verification = "local-delivery-read-failed"
+					entry.Verification = "bytes-verified-local-delivery-read-failed"
 					entry.DeliveryStatus = "failed"
 					entry.Error = readErr.Error()
 					results = append(results, entry)
@@ -2781,7 +2933,7 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 				}
 				if sha256HexBytes(content) != digest.SHA256 || int64(len(content)) != digest.Bytes {
 					entry.Status = deliverableUnreadable
-					entry.Verification = "local-delivery-read-inconsistent"
+					entry.Verification = "bytes-verified-local-delivery-read-inconsistent"
 					entry.DeliveryStatus = "failed"
 					entry.Error = fmt.Sprintf("local output %s changed between verification and local delivery read", resolved.LocalPath)
 					results = append(results, entry)
@@ -2852,11 +3004,7 @@ func writePlanRunText(w io.Writer, result planRunResult) error {
 			return err
 		}
 	}
-	kindLabel := "plan"
-	if result.Kind == plan.KindWorkflow {
-		kindLabel = "workflow"
-	}
-	if _, err := fmt.Fprintf(w, "%s: %s\n", kindLabel, firstNonEmpty(result.Name, result.File)); err != nil {
+	if _, err := fmt.Fprintf(w, "workflow: %s\n", firstNonEmpty(result.Name, result.File)); err != nil {
 		return err
 	}
 	if result.Status != "" {

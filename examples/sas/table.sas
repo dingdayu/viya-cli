@@ -1,4 +1,4 @@
-/* Synthetic subject disposition table for the compute-plan diamond example.
+/* Synthetic subject disposition table for the single-file workflow example.
  * &VIYA_INPUT_ANALYSIS names the upstream intermediate data artifact.
  * &VIYA_OUTPUT_DIR is this task's isolated TFL directory. The structured CSV
  * is generated from the same sorted data as the ODS PDF so it can be checked

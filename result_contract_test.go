@@ -36,7 +36,7 @@ func loadResultSchema(t *testing.T) resultSchemaDoc {
 	if err := json.Unmarshal(content, &doc); err != nil {
 		t.Fatalf("parse result.schema.json: %v", err)
 	}
-	for _, def := range []string{"run", "computePlanRun", "computePlanCheck", "workflowRun", "workflowCheck", "batchRun", "batchCollect", "jobExecute", "recover", "projectCheck"} {
+	for _, def := range []string{"run", "workflowRun", "workflowCheck", "batchRun", "batchCollect", "jobExecute", "recover", "projectCheck"} {
 		if doc.Defs[def] == nil {
 			t.Fatalf("result.schema.json is missing $defs.%s", def)
 		}
@@ -171,35 +171,35 @@ func TestResultContractsValidateActualMainPathOutputs(t *testing.T) {
 	}
 	validateResultJSON(t, doc, "recover", recoverOut)
 
-	// compute plan check + run
-	checkOut, _, err := executeCLI("compute", "plan", "check", "--file", "examples/plan-reference.yaml", "-o", "json")
-	if err != nil {
-		t.Fatalf("plan check contract fixture error = %v; stdout=%s", err, checkOut)
-	}
-	validateResultJSON(t, doc, "computePlanCheck", checkOut)
-	planServer, _ := newPlanMock(t, planMockOptions{})
-	planDir := t.TempDir()
-	writeFileForTest(t, filepath.Join(planDir, "a.sas"), "%put NOTE: ok;\n")
-	planPath := filepath.Join(planDir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
+	// workflow check + run
+	workflowServer, _ := newPlanMock(t, planMockOptions{})
+	workflowDir := t.TempDir()
+	writeFileForTest(t, filepath.Join(workflowDir, "a.sas"), "%put NOTE: ok;\n")
+	workflowPath := filepath.Join(workflowDir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: contract
-tasks:
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
 `)
-	planOut, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
-		"--base-url", planServer.URL, "--access-token", "t", "--artifact-dir", filepath.Join(t.TempDir(), "art"))
+	workflowCheckOut, _, err := executeCLI("workflow", "check", "--file", workflowPath, "-o", "json")
 	if err != nil {
-		t.Fatalf("plan run contract fixture error = %v; stdout=%s", err, planOut)
+		t.Fatalf("workflow check contract fixture error = %v; stdout=%s", err, workflowCheckOut)
 	}
-	validateResultJSON(t, doc, "computePlanRun", planOut)
+	validateResultJSON(t, doc, "workflowCheck", workflowCheckOut)
+	workflowOut, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
+		"--base-url", workflowServer.URL, "--access-token", "t", "--artifact-dir", filepath.Join(t.TempDir(), "art"))
+	if err != nil {
+		t.Fatalf("workflow run contract fixture error = %v; stdout=%s", err, workflowOut)
+	}
+	validateResultJSON(t, doc, "workflowRun", workflowOut)
 	// Preflight failure is still a parseable contract object.
-	failOut, _, failErr := executeCLI("compute", "plan", "run", "--file", filepath.Join(planDir, "missing.yaml"), "-o", "json")
+	failOut, _, failErr := executeCLI("workflow", "run", "--file", filepath.Join(workflowDir, "missing.yaml"), "-o", "json")
 	if failErr == nil {
-		t.Fatalf("missing plan passed")
+		t.Fatalf("missing workflow passed")
 	}
-	validateResultJSON(t, doc, "computePlanRun", failOut)
+	validateResultJSON(t, doc, "workflowRun", failOut)
 
 	// batch run + collect
 	batchServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +276,7 @@ tasks:
 		args []string
 	}{
 		{"run", []string{"run", "-o", "json"}},
-		{"computePlanCheck", []string{"compute", "plan", "check", "-o", "json"}},
+		{"workflowCheck", []string{"workflow", "check", "-o", "json"}},
 		{"batchRun", []string{"batch", "-o", "json", "run", "--code", "x", "--file", "y"}},
 		{"batchCollect", []string{"batch", "-o", "json", "collect"}},
 		{"jobExecute", []string{"job", "-o", "json", "execute"}},

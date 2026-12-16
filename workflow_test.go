@@ -389,7 +389,7 @@ func TestWorkflowRejectsInvalidSchemaDependenciesAndOldFormat(t *testing.T) {
 		body string
 		want string
 	}{
-		{"old-compute-plan", "kind: compute-plan\nversion: 1\nname: old\ntasks: []\n", "unsupported workflow kind"},
+		{"other-kind", "kind: other\nversion: 1\nname: old\nsteps: []\n", "unsupported workflow kind"},
 		{"old-shape", "version: 1\nname: old\nsteps:\n  - file: a.sas\n", "parse workflow"},
 		{"id-dot", "kind: sas-workflow\nversion: 1\nname: bad\nroot: /pubdata/demo\nsteps:\n  - id: pre.pare\n    program: a.sas\n", "no dots or separators"},
 		{"unknown-dep", "kind: sas-workflow\nversion: 1\nname: bad\nroot: /pubdata/demo\nsteps:\n  - id: a\n    program: a.sas\n    depends: [missing]\n", "unknown step"},

@@ -1,11 +1,12 @@
 // Package workflow parses the single-file SAS workflow format and normalizes
-// it into the shared internal compute-plan DAG. It adds only bounded
-// dependency conditions (succeeded / failed), automatic input-producer edges,
-// and workflow metadata; it does not implement a second scheduler.
+// it into the shared internal DAG. It adds only bounded dependency conditions
+// (succeeded / failed), automatic input-producer edges, and workflow metadata;
+// it does not implement a second scheduler.
 package workflow
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 )
 
 const (
-	Kind        = plan.KindWorkflow
+	Kind        = plan.Kind
 	Version     = plan.Version
 	StorageName = "root"
 )
@@ -125,6 +126,11 @@ type Acceptance struct {
 }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var sasNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func unsupportedKindError(kind string) string {
+	return fmt.Sprintf("unsupported workflow kind %q; workflow check/run accept only kind %q version %d", kind, Kind, Version)
+}
 
 // Load reads a workflow document from disk.
 func Load(file string) (plan.Plan, *project.Manifest, Document, []plan.Issue, error) {
@@ -135,22 +141,25 @@ func Load(file string) (plan.Plan, *project.Manifest, Document, []plan.Issue, er
 	return Parse(file, content)
 }
 
-// Parse parses and normalizes one workflow file. Unknown fields and old
-// compute-plan/workflow shapes are rejected with a clear format/version error.
+// Parse parses and normalizes one workflow file. Unknown fields, duplicate
+// keys, non-string scalar values, and mismatched formats are rejected before
+// any remote submission.
 func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document, []plan.Issue, error) {
+	var header struct {
+		Kind    string `yaml:"kind"`
+		Version int    `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(content, &header); err == nil && strings.TrimSpace(header.Kind) != "" && header.Kind != Kind {
+		return plan.Plan{}, nil, Document{}, nil, fmt.Errorf("%s", unsupportedKindError(header.Kind))
+	}
+	if err := validateWorkflowSource(content); err != nil {
+		return plan.Plan{}, nil, Document{}, nil, fmt.Errorf("parse workflow %s: %w; expected kind: %s, version: %d", file, err, Kind, Version)
+	}
 	var doc Document
 	decoder := yaml.NewDecoder(strings.NewReader(string(content)))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&doc); err != nil {
-		var header struct {
-			Kind    string `yaml:"kind"`
-			Version int    `yaml:"version"`
-		}
-		_ = yaml.Unmarshal(content, &header)
-		if strings.TrimSpace(header.Kind) != "" && header.Kind != Kind {
-			return plan.Plan{}, nil, Document{}, nil, fmt.Errorf("unsupported workflow kind %q; expected kind %q version %d (files with kind: compute-plan use `viya-cli compute plan`)", header.Kind, Kind, Version)
-		}
-		return plan.Plan{}, nil, Document{}, nil, fmt.Errorf("parse workflow %s: %w; expected kind: %s, version: %d (files with kind: compute-plan use `viya-cli compute plan`)", file, err, Kind, Version)
+		return plan.Plan{}, nil, Document{}, nil, fmt.Errorf("parse workflow %s: %w; expected kind: %s, version: %d", file, err, Kind, Version)
 	}
 	absolute, err := filepath.Abs(file)
 	if err != nil {
@@ -161,7 +170,7 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 		issues = append(issues, plan.Issue{Severity: severity, Task: task, Field: field, Message: fmt.Sprintf(format, args...)})
 	}
 	if doc.Kind != Kind {
-		add("error", "", "kind", "unsupported workflow kind %q; expected %q version %d (files with kind: compute-plan use `viya-cli compute plan`)", doc.Kind, Kind, Version)
+		add("error", "", "kind", "%s", unsupportedKindError(doc.Kind))
 	}
 	if doc.Version != Version {
 		add("error", "", "version", "unsupported workflow version %d; this CLI supports version %d", doc.Version, Version)
@@ -202,6 +211,7 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 	}
 	var workflowInputs []plan.Input
 	seenTopInputs := map[string]struct{}{}
+	seenTopInputsLower := map[string]string{}
 	for index, input := range doc.Inputs {
 		field := fmt.Sprintf("inputs[%d]", index)
 		name := strings.TrimSpace(input.Name)
@@ -213,7 +223,15 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 			add("error", "", field+".name", "duplicate input name %q", name)
 			continue
 		}
+		if previous, exists := seenTopInputsLower[strings.ToLower(name)]; exists {
+			add("error", "", field+".name", "input name %q conflicts with %q: both generate SAS macro variable VIYA_INPUT_%s", name, previous, strings.ToUpper(name))
+			continue
+		}
+		if binding := "VIYA_INPUT_" + strings.ToUpper(name); len(binding) > 32 {
+			add("error", "", field+".name", "input name %q produces SAS macro variable %q longer than 32 characters", name, binding)
+		}
 		seenTopInputs[name] = struct{}{}
+		seenTopInputsLower[strings.ToLower(name)] = name
 		topInputs[name] = input
 		if strings.TrimSpace(input.Path) == "" {
 			add("error", "", field+".path", "input path is required")
@@ -235,6 +253,7 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 	}
 
 	taskByID := map[string]Step{}
+	seenStepIDsLower := map[string]string{}
 	outputsByTask := map[string]map[string]struct{}{}
 	for index, step := range doc.Steps {
 		label := step.ID
@@ -247,8 +266,17 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 			add("error", label, "id", "step id %q must match %s (no dots or separators; this keeps task.output references and status bindings unambiguous)", step.ID, idPattern)
 		} else if _, exists := taskByID[step.ID]; exists {
 			add("error", label, "id", "duplicate step id %q", step.ID)
+		} else if previous, exists := seenStepIDsLower[strings.ToLower(step.ID)]; exists {
+			add("error", label, "id", "step id %q conflicts with %q: SAS macro variable names are case-insensitive (for example VIYA_STEP_%s_EXECUTION)", step.ID, previous, strings.ToUpper(step.ID))
 		} else {
 			taskByID[step.ID] = step
+			seenStepIDsLower[strings.ToLower(step.ID)] = step.ID
+			for _, suffix := range []string{"_EXECUTION", "_GATE", "_ARTIFACTS"} {
+				binding := "VIYA_STEP_" + strings.ToUpper(step.ID) + suffix
+				if !sasNamePattern.MatchString(binding) || len(binding) > 32 {
+					add("error", label, "id", "step id %q produces SAS macro variable %q that is not a valid SAS name (maximum 32 characters)", step.ID, binding)
+				}
+			}
 		}
 		if err := plan.ValidateQC(step.QC); err != nil {
 			add("error", label, "qc", "%v", err)
@@ -288,17 +316,34 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 			if _, cleanErr := project.CleanRel(output.Path); cleanErr != nil {
 				add("error", label, field+".path", "%v", cleanErr)
 			}
+			key := outputBindingKey(name)
+			for _, prefix := range []string{"VIYA_OUTPUT_DIR_", "VIYA_OUTPUT_PATH_", "VIYA_OUTPUT_FILE_"} {
+				binding := prefix + key
+				if !sasNamePattern.MatchString(binding) || len(binding) > 32 {
+					add("error", label, field+".name", "output name %q produces SAS macro variable %q that is not a valid SAS name (maximum 32 characters)", output.Name, binding)
+				}
+			}
 		}
 		outputsByTask[step.ID] = seenOutputNames
 		seenInputs := map[string]struct{}{}
+		seenInputsLower := map[string]string{}
 		for inputIndex, input := range step.Inputs {
 			field := fmt.Sprintf("inputs[%d]", inputIndex)
-			if !idPattern.MatchString(strings.TrimSpace(input.Name)) {
+			trimmedName := strings.TrimSpace(input.Name)
+			if !idPattern.MatchString(trimmedName) {
 				add("error", label, field+".name", "input name %q must be a SAS-safe identifier", input.Name)
-			} else if _, exists := seenInputs[strings.TrimSpace(input.Name)]; exists {
+			} else if _, exists := seenInputs[trimmedName]; exists {
 				add("error", label, field+".name", "duplicate input name %q", input.Name)
+			} else if previous, exists := seenInputsLower[strings.ToLower(trimmedName)]; exists {
+				add("error", label, field+".name", "input name %q conflicts with %q: SAS macro variable names are case-insensitive", input.Name, previous)
+			} else if topName, exists := seenTopInputsLower[strings.ToLower(trimmedName)]; exists {
+				add("error", label, field+".name", "input name %q conflicts with top-level input %q: both generate SAS macro variable VIYA_INPUT_%s", input.Name, topName, strings.ToUpper(trimmedName))
 			} else {
-				seenInputs[strings.TrimSpace(input.Name)] = struct{}{}
+				seenInputs[trimmedName] = struct{}{}
+				seenInputsLower[strings.ToLower(trimmedName)] = trimmedName
+				if binding := "VIYA_INPUT_" + strings.ToUpper(trimmedName); len(binding) > 32 {
+					add("error", label, field+".name", "input name %q produces SAS macro variable %q longer than 32 characters", input.Name, binding)
+				}
 			}
 			from := strings.TrimSpace(input.From)
 			inputPath := strings.TrimSpace(input.Path)
@@ -460,18 +505,19 @@ func Parse(file string, content []byte) (plan.Plan, *project.Manifest, Document,
 	}
 
 	normalized := plan.Plan{
-		Kind:           Kind,
-		Version:        Version,
-		Name:           strings.TrimSpace(doc.Name),
-		MaxParallel:    doc.MaxParallel,
-		Defaults:       plan.Defaults{QC: doc.Defaults.QC, Session: strings.TrimSpace(doc.Defaults.Session)},
-		Tasks:          normalizedTasks,
-		WorkflowRoot:   root,
-		WorkflowInputs: workflowInputs,
-		Acceptance:     append([]string(nil), doc.Acceptance.Required...),
-		Path:           absolute,
-		Dir:            filepath.Dir(absolute),
-		Raw:            append([]byte(nil), content...),
+		Kind:               Kind,
+		Version:            Version,
+		Name:               strings.TrimSpace(doc.Name),
+		MaxParallel:        doc.MaxParallel,
+		Defaults:           plan.Defaults{QC: doc.Defaults.QC, Session: strings.TrimSpace(doc.Defaults.Session)},
+		Tasks:              normalizedTasks,
+		WorkflowRoot:       root,
+		WorkflowInputs:     workflowInputs,
+		Acceptance:         append([]string(nil), doc.Acceptance.Required...),
+		AcceptanceExplicit: doc.Acceptance.Required != nil,
+		Path:               absolute,
+		Dir:                filepath.Dir(absolute),
+		Raw:                append([]byte(nil), content...),
 	}
 	// Reuse the shared plan validator for IDs, programs, inputs, outputs,
 	// paths, graph cycles, bindings, conditions, acceptance, and shared-session
@@ -534,4 +580,114 @@ func validateRoot(root string) error {
 		}
 	}
 	return nil
+}
+
+func outputBindingKey(name string) string {
+	var builder strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(name)) {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+			builder.WriteRune(r)
+		default:
+			builder.WriteByte('_')
+		}
+	}
+	key := strings.Trim(builder.String(), "_")
+	if key == "" {
+		return "OUTPUT"
+	}
+	if key[0] >= '0' && key[0] <= '9' {
+		key = "_" + key
+	}
+	return key
+}
+
+// validateWorkflowSource enforces the YAML/JSON shape before decoding: one
+// document only, string scalar values everywhere except version/maxParallel
+// integers, and no duplicate mapping keys (including inside program objects,
+// which use a custom unmarshaler).
+func validateWorkflowSource(content []byte) error {
+	decoder := yaml.NewDecoder(strings.NewReader(string(content)))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		if err == io.EOF {
+			return fmt.Errorf("workflow file is empty")
+		}
+		return err
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != nil && err != io.EOF {
+		return err
+	} else if err == nil && len(extra.Content) > 0 {
+		return fmt.Errorf("workflow file must contain exactly one YAML or JSON document")
+	}
+	return validateWorkflowNode(&document, "", "", true)
+}
+
+func validateWorkflowNode(node *yaml.Node, path, key string, root bool) error {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		for _, child := range node.Content {
+			if err := validateWorkflowNode(child, path, key, root); err != nil {
+				return err
+			}
+		}
+		return nil
+	case yaml.MappingNode:
+		seen := map[string]int{}
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			keyNode := node.Content[index]
+			valueNode := node.Content[index+1]
+			if keyNode.Kind != yaml.ScalarNode || keyNode.Tag != "!!str" {
+				return fmt.Errorf("mapping key at line %d must be a string", keyNode.Line)
+			}
+			name := keyNode.Value
+			if previous, exists := seen[name]; exists {
+				where := path
+				if where == "" {
+					where = "workflow"
+				}
+				return fmt.Errorf("duplicate mapping key %q in %s (lines %d and %d)", name, where, previous, keyNode.Line)
+			}
+			seen[name] = keyNode.Line
+			childPath := name
+			if path != "" {
+				childPath = path + "." + name
+			}
+			if err := validateWorkflowNode(valueNode, childPath, name, root && path == ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	case yaml.SequenceNode:
+		for index, child := range node.Content {
+			childPath := fmt.Sprintf("%s[%d]", path, index)
+			if err := validateWorkflowNode(child, childPath, "", false); err != nil {
+				return err
+			}
+		}
+		return nil
+	case yaml.ScalarNode:
+		if root && path == "" && node.Tag == "!!int" {
+			return nil
+		}
+		if (key == "version" || key == "maxParallel") && strings.Count(path, ".") == 0 && node.Tag == "!!int" {
+			return nil
+		}
+		if node.Tag != "!!str" {
+			where := path
+			if where == "" {
+				where = "value"
+			}
+			return fmt.Errorf("workflow field %s must be a string, not %s (line %d)", where, node.Tag, node.Line)
+		}
+		return nil
+	case yaml.AliasNode:
+		return fmt.Errorf("YAML aliases are not supported in workflow files (line %d)", node.Line)
+	default:
+		return nil
+	}
 }

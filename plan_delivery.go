@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -108,20 +109,42 @@ func buildRunDirectoryPrepareSAS(taskID string, resolved map[string]planResolved
 	})
 	var builder strings.Builder
 	builder.WriteString("options dlcreatedir;\n")
-	for _, dir := range dirs {
+	rcVars := make([]string, 0, len(dirs))
+	for index, dir := range dirs {
 		literal := sasSingleQuotedLiteral(dir)
-		fmt.Fprintf(&builder, "libname _vcli %s;\nlibname _vcli clear;\n", literal)
+		rcVar := fmt.Sprintf("_vcli_rc_%d", index)
+		rcVars = append(rcVars, rcVar)
+		fmt.Fprintf(&builder, "libname _vcli %s;\n", literal)
+		fmt.Fprintf(&builder, "%%let %s = %%sysfunc(libref(_vcli));\n", rcVar)
+		builder.WriteString("libname _vcli clear;\n")
 	}
-	builder.WriteString("data _null_;\n")
-	for _, dir := range dirs {
+	// Restore the default option immediately after creation so a shared
+	// session does not inherit DLCREATEDIR from this preparation block.
+	builder.WriteString("options nodlcreatedir;\n")
+	cleanupVars := append([]string(nil), rcVars...)
+	for index, dir := range dirs {
 		literal := sasSingleQuotedLiteral(dir)
-		fmt.Fprintf(&builder, "  if fileexist(%s) then put %s;\n", literal, sasSingleQuotedLiteral("NOTE: VIYA_CLI_DIR_READY "+dir))
-		builder.WriteString("  else do;\n")
-		fmt.Fprintf(&builder, "    put %s;\n", sasSingleQuotedLiteral("ERROR: VIYA_CLI_DIR_PREPARE_FAILED path="+dir))
-		builder.WriteString("    abort;\n")
-		builder.WriteString("  end;\n")
+		rcVar := rcVars[index]
+		probeToken := fmt.Sprintf("%x", sha256.Sum256([]byte(taskID+"\x00"+dir)))[:16]
+		probe := dir + "/.viya_cli_probe_" + probeToken
+		probeLiteral := sasSingleQuotedLiteral(probe)
+		writeVar := fmt.Sprintf("_vcli_write_%d", index)
+		delVar := fmt.Sprintf("_vcli_del_%d", index)
+		cleanupVars = append(cleanupVars, writeVar, delVar)
+		fmt.Fprintf(&builder, "data _null_;\n  if &%s ne 0 or not fileexist(%s) then do;\n", rcVar, literal)
+		fmt.Fprintf(&builder, "    put %s;\n    abort;\n  end;\nrun;\n", sasSingleQuotedLiteral("ERROR: VIYA_CLI_DIR_PREPARE_FAILED path="+dir))
+		fmt.Fprintf(&builder, "filename _vclip %s;\n", probeLiteral)
+		builder.WriteString("data _null_;\n  file _vclip;\n  put 'viya-cli directory write probe';\nrun;\n")
+		fmt.Fprintf(&builder, "%%let %s = %%sysfunc(fileexist(%s));\n", writeVar, probeLiteral)
+		fmt.Fprintf(&builder, "%%let %s = %%sysfunc(fdelete(_vclip));\n", delVar)
+		builder.WriteString("filename _vclip clear;\n")
+		fmt.Fprintf(&builder, "data _null_;\n  if &%s = 0 then do;\n", writeVar)
+		fmt.Fprintf(&builder, "    put %s;\n    abort;\n", sasSingleQuotedLiteral("ERROR: VIYA_CLI_DIR_PREPARE_FAILED path="+dir))
+		fmt.Fprintf(&builder, "  end;\n  else put %s;\nrun;\n", sasSingleQuotedLiteral("NOTE: VIYA_CLI_DIR_READY "+dir))
 	}
-	builder.WriteString("run;\n")
+	if len(cleanupVars) > 0 {
+		fmt.Fprintf(&builder, "%%symdel %s / nowarn;\n", strings.Join(cleanupVars, " "))
+	}
 	return builder.String(), nil
 }
 

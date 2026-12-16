@@ -2,10 +2,25 @@
 
 ## Unreleased
 
+- Converge public SAS multi-step orchestration on single-file `workflow
+  check|run` and update bilingual docs, Skill/references, `llms.txt`, result
+  schema, examples, and archive smoke.
+- Fix workflow success/condition/acceptance semantics: `.Failed` branches are
+  `skipped` by design when upstream succeeded, unknown/running upstream never
+  triggers `.Failed` or releases a success dependency, untrusted references
+  cannot satisfy dependents/acceptance, explicit acceptance is never silently
+  dropped, and delivery write failure stays distinct from byte verification.
+- Persist workflow selected steps, target scope, and effective acceptance in run
+  records; recovery uses them without requiring the original YAML, does not
+  promote partial runs to whole-workflow success, treats skipped diagnostic
+  branches as non-failures, and reports limitations for old records lacking
+  scope. Add rootless status bindings, case-insensitive step-ID/SAS-name
+  validation, strict preflight rejection of duplicate keys/non-string
+  variables/multi-document YAML, directory writability probe/`DLCREATEDIR`
+  option reset, and `qc-result.csv` generation in the synthetic example.
 - Add the single-file `workflow check|run` command (`kind: sas-workflow`,
-  `version: 1`, `workflow.schema.json`) normalized into the shared Compute plan
-  scheduler without changing the preserved `compute-plan` schema/semantics. One
-  file can declare optional study metadata, input snapshots, SAS-side root,
+  `version: 1`, `workflow.schema.json`) normalized into the shared DAG
+  scheduler. One file can declare optional study metadata, input snapshots, SAS-side root,
   steps, named outputs, acceptance requirements, and `deliver: local`; no
   separate project/plan file is required. Supports AND-only `depends`
   conditions (`step`, `step.Succeeded`, `step.Failed`), automatic
@@ -27,7 +42,7 @@
   re-reads original resources without resubmitting, saves only verified local
   deliveries, and preserves original+observed hashes on change.
 - Update result schema (`workflowCheck`/`workflowRun`, delivery identity
-  fields), compute-plan/workflow schemas, examples (`workflow.yaml`), bilingual
+  fields), workflow schema, examples (`workflow.yaml`), bilingual
   READMEs, embedded Skill/references, `llms.txt`, and archive smoke checks.
 
 - Converge Batch logging: `batch run` with no log flags discovers Batch's
@@ -45,7 +60,7 @@
   fields and `--list-file`/`--output-dir` select v2. Remove the public NAS log option
   from run/collect surfaces; hidden legacy flags reject new use while historical
   run records with NAS log references still recover read-only.
-- Add segment-based client/Pod path resolution shared by `run`, `compute plan`,
+- Add segment-based client/Pod path resolution shared by `run`, `workflow`,
   and `batch` (Windows drive, UNC, Linux NFS; spaces, `+`, non-ASCII, nested
   roots, boundaries, links, conflicts, no guessed `/pubdata`). Bind per-run
   SAS-side `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR` plus project/input/output
@@ -64,13 +79,11 @@
   `result.schema.json` (`reference`/`ambiguous` evidence, `source`,
   `logDiscovery`), bilingual READMEs, embedded Skill references, and `llms.txt`.
 
-- Replace `workflow` with the versioned `compute plan` DAG
-  (`kind: compute-plan`, `version: 1`): explicit `id`/`needs`, named inputs,
-  isolated sessions by default, ordered shared session groups, offline `check`,
-  and a `run` that refuses invalid graphs or unverifiable required deliveries
-  before submitting. There is no alias or migration from old workflow files.
+- Use an explicit DAG with named inputs, isolated sessions by default, ordered
+  shared session groups, offline preflight, and a run that refuses invalid
+  graphs or unverifiable required deliveries before submitting.
 - Add `internal/plan` and `internal/project`, plus `project check` and
-  `compute-plan.schema.json` / `project.schema.json`. A project manifest stores
+  `project.schema.json`. A project manifest stores
   logical storage names and SAS server roots, never client mounts. Machine
   mappings use `--mount`, `VIYA_CLI_STORAGE_MOUNTS`, or
   `VIYA_CLI_MOUNT_<STORAGE>`; unmapped paths are never probed as `/pubdata`.
@@ -91,7 +104,7 @@
   rejected). Add per-run output namespaces for CLI-managed plan and Batch
   outputs, explicit `allocation: fixed` reference semantics, per-output macro
   bindings, and empty/corrupt PDF/RTF rejection.
-- Separate Compute plan task execution, log gate, and artifact status; block
+- Separate workflow execution, log gate, and artifact status; block
   consumers on missing/unreadable/invalid/unverified inputs while independent
   branches continue; support verified in-pod existence handoff without calling
   it formal byte delivery; keep sessions with recovery value and preserve the
@@ -116,7 +129,7 @@
   `incomplete`/`submission_unknown`; reuse recorded QC policy and SYSCC
   semantics without fabricating legacy QC; preserve original NAS SHA-256 and
   record/compare observed bytes; report artifact write failures truthfully.
-- Persist `submitting` before job POSTs for run, Compute-plan nodes, Batch run,
+- Persist `submitting` before job POSTs for run, workflow steps, Batch run,
   and deployed job execute; classify explicit `submission_rejected` separately
   from `submission_unknown`; keep recovery actionable for default run records.
 - Make synthetic `qc.sas` independently recompute table denominators and

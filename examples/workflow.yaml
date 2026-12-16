@@ -10,7 +10,7 @@ study:
   protocol: SYN-001
   sapVersion: "1.0"
   tflVersion: "1.0"
-  denominatorSource: raw/visits_2026-01-01.csv
+  denominatorSource: raw/demographics_2026-01-01.xlsx
 root: /pubdata/project/cm000/00000/demo
 maxParallel: 2
 defaults:
@@ -66,6 +66,10 @@ steps:
     program: sas/qc.sas
     depends: [table, listing]
     inputs:
+      - name: table
+        from: table.t-14-1-1
+      - name: listing
+        from: listing.t-14-1-2
       - name: table_cells
         from: table.t-14-1-1-cells
       - name: listing_cells
@@ -74,6 +78,7 @@ steps:
       - name: qc-result
         path: tfl/qc-result.csv
         verify: bytes
+        deliver: local
 acceptance:
   required:
     - table.t-14-1-1

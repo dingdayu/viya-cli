@@ -41,14 +41,31 @@
   claim an old or fixed same-name file as this run's deliverable without a
   verified provenance rule.
 - For workflows, keep condition, gate, artifact/handoff, formal delivery, and QC
-  status separate. Condition unmet, required input missing, submission unknown,
-  and execution failure are distinct; a diagnostic branch succeeding after an
-  upstream failure never erases the original failure. Only declared upstream
-  dependencies receive `VIYA_STEP_*` bindings; reuse clears stale values.
-- `verify: bytes` proves only the bytes read and format checked. Only
+  status separate. Condition not triggered by design (`skipped`), condition
+  unmet/blocked, required input missing, not dispatched, submission unknown, and
+  execution failure are distinct; an unknown upstream must not trigger
+  `.Failed` or release a success dependency. A diagnostic branch succeeding
+  after an upstream failure never erases the original failure. Explicit
+  `acceptance.required` items are never silently dropped; an untrusted
+  reference cannot satisfy required acceptance or a dependent, while a
+  confirmed existence-checked reference is still reference-only, not byte
+  delivery. Only declared upstream dependencies receive `VIYA_STEP_*` bindings
+  (including rootless chains); reuse clears stale values, and step IDs must
+  remain case-insensitively unique with valid SAS macro-name length.
+- Workflow preflight must reject duplicate keys, non-string variables,
+  malformed/multi-document YAML, and other schema divergences before any remote
+  job. CLI-managed directory prep may create only needed directories under the
+  declared storage root, must reset `DLCREATEDIR`, and must treat file
+  placeholders or unwritable directories as preparation failures without
+  touching fixed paths.
+- `verify: bytes` proves only the bytes read and format checked; for
+  unstructured CSV/XLSX it is not a statistical or independent-QC pass. Only
   `deliver: local` saves a local delivery package, exclusively into the new
-  artifact directory; verify-only recovery must not claim a saved copy. A
-  changed re-read hash preserves original and observed hashes and fails.
+  artifact directory; verify-only recovery must not claim a saved copy and a
+  local write failure must not be reported as saved. A changed re-read hash
+  preserves original and observed hashes and fails. Recovery must use persisted
+  selected steps/target/effective acceptance and must not promote a partial run
+  or an old record without scope to whole-workflow success.
 
 ## QC and evidence
 

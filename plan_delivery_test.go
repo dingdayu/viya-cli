@@ -55,41 +55,32 @@ steps:
 	}
 }
 
-func TestPlanLocalMountVerifyOnlyIsVerifiedWithoutDeliveryCopy(t *testing.T) {
+func TestWorkflowLocalMountVerifyOnlyIsVerifiedWithoutDeliveryCopy(t *testing.T) {
 	dir := t.TempDir()
 	localRoot := t.TempDir()
 	serverRoot := "/pubdata/project/verify"
-	writeFileForTest(t, filepath.Join(dir, "a.sas"), "%put NOTE: a;\n")
-	projectPath := filepath.Join(dir, "project.yaml")
-	writeFileForTest(t, projectPath, `kind: clinical-project
+	writeWorkflowPrograms(t, dir, "a")
+	workflowPath := filepath.Join(dir, "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
 name: verify-only
-storage:
-  - name: shared
-    serverRoot: /pubdata/project/verify
-`)
-	planPath := filepath.Join(dir, "plan.yaml")
-	writeFileForTest(t, planPath, `kind: compute-plan
-version: 1
-name: verify-only
-project: project.yaml
-tasks:
+root: /pubdata/project/verify
+steps:
   - id: a
-    program: {file: a.sas}
+    program: a.sas
     outputs:
       - name: report
-        storage: shared
         path: tfl/report.pdf
         verify: bytes
 `)
 	artifactDir := filepath.Join(t.TempDir(), "verify-run")
 	server, _ := newPlanMock(t, planMockOptions{OnJob: makeWorkflowOutputWriter(localRoot, serverRoot)})
 	defer server.Close()
-	stdout, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
-		"--mount", "shared="+localRoot,
+	stdout, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
+		"--mount", "root="+localRoot,
 		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", artifactDir)
 	if err != nil {
-		t.Fatalf("plan run error = %v; stdout=%s", err, stdout)
+		t.Fatalf("workflow run error = %v; stdout=%s", err, stdout)
 	}
 	var result planRunResult
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {

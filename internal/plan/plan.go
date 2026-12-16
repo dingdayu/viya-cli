@@ -1,45 +1,36 @@
-// Package plan implements the versioned compute-plan format: an explicit DAG
-// of Compute tasks. It is intentionally small. It has no loops, conditionals,
-// templates, automatic retries, or array-order dependency inference, and it
-// does not orchestrate Batch jobs.
+// Package plan holds the normalized single-file workflow DAG shared by
+// validation, preflight, and the Compute runner. It has no loops, arbitrary
+// conditionals, templates, automatic retries, or array-order dependency
+// inference, and it does not orchestrate Batch jobs.
 package plan
 
 import (
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	Kind         = "compute-plan"
-	KindWorkflow = "sas-workflow"
-	Version      = 1
+	Kind    = "sas-workflow"
+	Version = 1
 )
 
-// Plan is one versioned Compute DAG. Paths on disk are local to the machine
-// that checks or runs the plan and are not part of the document.
+// Plan is one normalized workflow DAG. Paths on disk are local to the machine
+// that checks or runs the workflow and are not part of the document.
 type Plan struct {
-	Schema      string   `json:"$schema,omitempty" yaml:"$schema,omitempty"`
 	Kind        string   `json:"kind" yaml:"kind"`
 	Version     int      `json:"version" yaml:"version"`
 	Name        string   `json:"name" yaml:"name"`
-	Project     string   `json:"project,omitempty" yaml:"project,omitempty"`
 	MaxParallel int      `json:"maxParallel,omitempty" yaml:"maxParallel,omitempty"`
 	Defaults    Defaults `json:"defaults,omitempty" yaml:"defaults,omitempty"`
 	Tasks       []Task   `json:"tasks" yaml:"tasks"`
 
-	// Workflow-only normalized metadata. The compute-plan parser never sets
-	// these fields, so old compute-plan semantics do not acquire workflow
-	// inference or conditional dependencies.
-	WorkflowRoot   string   `json:"-" yaml:"-"`
-	WorkflowInputs []Input  `json:"-" yaml:"-"`
-	Acceptance     []string `json:"-" yaml:"-"`
+	WorkflowRoot       string   `json:"-" yaml:"-"`
+	WorkflowInputs     []Input  `json:"-" yaml:"-"`
+	Acceptance         []string `json:"-" yaml:"-"`
+	AcceptanceExplicit bool     `json:"-" yaml:"-"`
 
 	Path string `json:"-" yaml:"-"`
 	Dir  string `json:"-" yaml:"-"`
@@ -79,8 +70,7 @@ type Task struct {
 	// group run one at a time and must be ordered by Needs. An empty value
 	// means an isolated session for this task.
 	Session string `json:"session,omitempty" yaml:"session,omitempty"`
-	// Conditions carries normalized workflow dependency conditions. The old
-	// compute-plan parser leaves it empty and never infers conditions.
+	// Conditions carries normalized workflow dependency conditions.
 	Conditions []Condition `json:"conditions,omitempty" yaml:"-"`
 }
 
@@ -172,44 +162,7 @@ func (i Issue) String() string {
 	return prefix + ": " + i.Message
 }
 
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 var sasNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// Load reads and validates a plan. It resolves relative program paths against
-// the plan directory but does not stat them; use Check for filesystem facts.
-func Load(file string) (Plan, []Issue, error) {
-	content, err := os.ReadFile(file)
-	if err != nil {
-		return Plan{}, nil, fmt.Errorf("read compute plan %s: %w", file, err)
-	}
-	return Parse(file, content)
-}
-
-func Parse(file string, content []byte) (Plan, []Issue, error) {
-	var plan Plan
-	decoder := yaml.NewDecoder(strings.NewReader(string(content)))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&plan); err != nil {
-		return Plan{}, nil, fmt.Errorf("parse compute plan %s: %w", file, err)
-	}
-	absolute, err := absolutePath(file)
-	if err != nil {
-		return Plan{}, nil, err
-	}
-	plan.Path = absolute
-	plan.Dir = filepath.Dir(absolute)
-	plan.Raw = append([]byte(nil), content...)
-	issues := Validate(plan)
-	return plan, issues, nil
-}
-
-func absolutePath(file string) (string, error) {
-	absolute, err := filepath.Abs(file)
-	if err != nil {
-		return "", fmt.Errorf("resolve plan path %s: %w", file, err)
-	}
-	return absolute, nil
-}
 
 // Validate checks document semantics without touching the filesystem.
 func Validate(plan Plan) []Issue {
@@ -218,11 +171,11 @@ func Validate(plan Plan) []Issue {
 		issues = append(issues, Issue{Severity: severity, Task: task, Field: field, Message: fmt.Sprintf(format, args...)})
 	}
 
-	if plan.Kind != Kind && plan.Kind != KindWorkflow {
-		add("error", "", "kind", "kind must be %q or %q", Kind, KindWorkflow)
+	if plan.Kind != Kind {
+		add("error", "", "kind", "kind must be %q", Kind)
 	}
 	if plan.Version != Version {
-		add("error", "", "version", "unsupported compute-plan version %d; this CLI supports version %d", plan.Version, Version)
+		add("error", "", "version", "unsupported workflow version %d; this CLI supports version %d", plan.Version, Version)
 	}
 	if strings.TrimSpace(plan.Name) == "" {
 		add("error", "", "name", "name is required")
@@ -243,8 +196,8 @@ func Validate(plan Plan) []Issue {
 		}
 		if task.ID == "" {
 			add("error", label, "id", "task id is required")
-		} else if !idPattern.MatchString(task.ID) {
-			add("error", label, "id", "task id %q must match %s", task.ID, idPattern)
+		} else if !sasNamePattern.MatchString(task.ID) {
+			add("error", label, "id", "task id %q must match %s", task.ID, sasNamePattern)
 		}
 		if err := ValidateQC(task.QC); err != nil {
 			add("error", label, "qc", "%v", err)

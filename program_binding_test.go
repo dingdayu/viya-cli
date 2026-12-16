@@ -208,27 +208,27 @@ raw:
 	}
 }
 
-func TestComputePlanBindsDerivedProgramPathAndSeparatesPodSource(t *testing.T) {
+func TestWorkflowBindsDerivedProgramPathAndSeparatesPodSource(t *testing.T) {
 	localRoot := t.TempDir()
 	programLocal := filepath.Join(localRoot, "sas", "a+é.sas")
-	writeFileForTest(t, programLocal, "%put NOTE: plan binding;\n")
-	projectPath := filepath.Join(t.TempDir(), "project.yaml")
-	writeFileForTest(t, projectPath, `kind: clinical-project
+	writeFileForTest(t, programLocal, "%put NOTE: workflow binding;\n")
+	workflowPath := filepath.Join(t.TempDir(), "workflow.yaml")
+	writeFileForTest(t, workflowPath, `kind: sas-workflow
 version: 1
-name: plan-binding
-storage:
-  - name: shared
-    serverRoot: /pubdata/project/cm 000/study+α
+name: workflow-binding
+root: /pubdata/project/cm 000/study+α
+steps:
+  - id: a
+    program:
+      file: `+programLocal+`
 `)
-	planPath := filepath.Join(t.TempDir(), "plan.yaml")
-	writeFileForTest(t, planPath, "kind: compute-plan\nversion: 1\nname: binding\nproject: "+projectPath+"\ntasks:\n  - id: a\n    program: {file: "+programLocal+"}\n")
 	var submitted string
 	server, _ := newPlanMock(t, planMockOptions{OnJob: func(task, code, session string) { submitted = code }})
-	stdout, _, err := executeCLI("compute", "plan", "run", "--file", planPath, "-o", "json",
+	stdout, _, err := executeCLI("workflow", "run", "--file", workflowPath, "-o", "json",
 		"--base-url", server.URL, "--access-token", "t", "--artifact-dir", filepath.Join(t.TempDir(), "art"),
-		"--mount", "shared="+localRoot)
+		"--mount", "root="+localRoot)
 	if err != nil {
-		t.Fatalf("plan run error = %v; stdout=%s", err, stdout)
+		t.Fatalf("workflow run error = %v; stdout=%s", err, stdout)
 	}
 	var result planRunResult
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -245,7 +245,7 @@ storage:
 	}
 	if !strings.Contains(submitted, "%let VIYA_PROGRAM_PATH=%nrstr("+wantPod+");") ||
 		strings.Contains(submitted, localRoot) || strings.Contains(submitted, "_SASPROGRAMFILE") {
-		t.Fatalf("submitted plan code = \n%s", submitted)
+		t.Fatalf("submitted workflow code = \n%s", submitted)
 	}
 }
 

@@ -3,7 +3,6 @@ package main
 import (
 	"archive/zip"
 	"encoding/csv"
-	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"os"
@@ -284,38 +283,4 @@ func mustRead(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return content
-}
-
-func TestSyntheticExamplePlanPreflightsWithMappedLocalSnapshots(t *testing.T) {
-	shared, err := filepath.Abs("examples")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tfl := t.TempDir()
-	stdout, _, err := executeCLI("compute", "plan", "check", "--file", "examples/plan.yaml", "-o", "json",
-		"--mount", "shared="+shared, "--mount", "tfl="+tfl)
-	if err != nil {
-		t.Fatalf("example plan check error = %v; stdout=%s", err, stdout)
-	}
-	var result planCheckResult
-	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
-		t.Fatal(err)
-	}
-	if !result.OK || len(result.Tasks) != 4 {
-		t.Fatalf("example plan result = %#v", result)
-	}
-	// No static output file is present yet; inputs are declared raw snapshots.
-	var foundRawInput bool
-	for _, task := range result.Tasks {
-		if task.ID == "prepare" {
-			for _, input := range task.Inputs {
-				if input.Name == "raw_visits" && input.Status == "present" {
-					foundRawInput = true
-				}
-			}
-		}
-	}
-	if !foundRawInput {
-		t.Fatalf("prepare raw input preflight status = %#v", result.Tasks[0].Inputs)
-	}
 }

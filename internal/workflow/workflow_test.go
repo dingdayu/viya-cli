@@ -83,7 +83,7 @@ func TestParseRejectsOldFormatAndUnsafeReferences(t *testing.T) {
 		body string
 		want string
 	}{
-		{"compute-plan", "kind: compute-plan\nversion: 1\nname: old\ntasks: []\n", "unsupported workflow kind"},
+		{"other-kind", "kind: other\nversion: 1\nname: old\nsteps: []\n", "unsupported workflow kind"},
 		{"old-steps-shape", "version: 1\nname: old\nsteps:\n  - file: a.sas\n", "parse workflow"},
 		{"version", "kind: sas-workflow\nversion: 2\nname: bad\nsteps: []\n", "unsupported workflow version"},
 		{"dot-id", "kind: sas-workflow\nversion: 1\nname: bad\nroot: /p\nsteps:\n  - id: a.b\n    program: a.sas\n", "no dots or separators"},

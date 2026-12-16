@@ -21,6 +21,7 @@ const (
 	statusUnknown    = "unknown"
 	statusBlocked    = "blocked"
 	statusNotStarted = "not_started"
+	statusSkipped    = "skipped"
 
 	qcPassed     = "passed"
 	qcFailed     = "failed"
@@ -194,7 +195,7 @@ func sysccSeverity(syscc int) string {
 }
 
 // computeGateResult is the shared execution/QC decision for Compute jobs. Both
-// run and compute plan tasks use it so remote warnings, SYSCC, log warnings,
+// run and workflow tasks use it so remote warnings, SYSCC, log warnings,
 // and evidence quality have one meaning.
 type computeGateResult struct {
 	Status         string
@@ -244,7 +245,7 @@ func evaluateComputeGate(state string, diagnostics []sasDiagnostic, logEvidence 
 	return gate
 }
 
-// evaluateQC applies one policy consistently across run, compute plan tasks,
+// evaluateQC applies one policy consistently across run and workflow tasks,
 // job, and batch. Missing or partial log evidence is incomplete; strict QC
 // fails it.
 func evaluateQC(policy string, diagnostics []sasDiagnostic, logEvidence evidencePart, extraMessages ...string) qcSummary {
