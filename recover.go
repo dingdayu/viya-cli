@@ -244,6 +244,11 @@ func runRecover(parent context.Context, opts *recoverOptions) (recoverResult, in
 	if err := verifyRecoverProjectIdentity(record, opts.projectFile, &result); err != nil {
 		return fail("recover.project_mismatch", "preflight", err, 2)
 	}
+	if record.Kind == "sas-workflow" {
+		if err := verifyRecoverWorkflowIdentity(record, &result); err != nil {
+			return fail("recover.project_mismatch", "preflight", err, 2)
+		}
+	}
 	if artifact, artifactErr := prepareArtifactDir(opts.artifactDir); artifactErr != nil {
 		return fail("artifact.preflight_failed", "artifacts", artifactErr, 5)
 	} else if artifact != nil {
@@ -264,7 +269,7 @@ func runRecover(parent context.Context, opts *recoverOptions) (recoverResult, in
 	switch record.Kind {
 	case "run":
 		recoverComputeRun(ctx, client, record, opts, &result)
-	case "compute-plan":
+	case "compute-plan", "sas-workflow":
 		recoverComputePlan(ctx, client, record, opts, mounts, &result)
 	case "batch-run", "batch-collect":
 		recoverBatch(ctx, client, record, opts, mounts, &result)
@@ -378,6 +383,46 @@ func verifyRecoverProjectIdentity(record runRecord, projectFile string, result *
 	} else if recordedSHA != "" {
 		result.Limitations = append(result.Limitations, "run record has a project SHA-256 but no project path; project identity could not be verified")
 	}
+	return nil
+}
+
+// verifyRecoverWorkflowIdentity checks the recorded single workflow file when
+// it is still present locally, mirroring project identity verification without
+// requiring the workflow file to exist on a different recovery machine.
+func verifyRecoverWorkflowIdentity(record runRecord, result *recoverResult) error {
+	recordedSHA := strings.TrimSpace(record.Source.PlanSHA256)
+	if strings.TrimSpace(record.Source.PlanPath) == "" {
+		if recordedSHA != "" {
+			result.Limitations = append(result.Limitations, "run record has a workflow SHA-256 but no workflow path; workflow content identity could not be verified")
+		}
+		return nil
+	}
+	info, err := os.Stat(record.Source.PlanPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if recordedSHA != "" {
+				result.Limitations = append(result.Limitations, "recorded workflow file is not present on this client; workflow content identity could not be verified")
+			}
+			return nil
+		}
+		return fmt.Errorf("inspect recorded workflow %s: %w", record.Source.PlanPath, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("recorded workflow path %s is a directory, not a file", record.Source.PlanPath)
+	}
+	if recordedSHA == "" {
+		result.Limitations = append(result.Limitations, "run record has no workflow SHA-256; workflow content identity could not be verified")
+		return nil
+	}
+	content, err := os.ReadFile(record.Source.PlanPath)
+	if err != nil {
+		return fmt.Errorf("read recorded workflow %s: %w", record.Source.PlanPath, err)
+	}
+	sha := sha256HexBytes(content)
+	if sha != recordedSHA {
+		return fmt.Errorf("recorded workflow %s has changed (SHA-256 %s, recorded %s); restore the original workflow file or recover from another copy with the same record", record.Source.PlanPath, sha, recordedSHA)
+	}
+	result.ProjectVerified = true
 	return nil
 }
 
@@ -653,6 +698,37 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 		hasProblem = true
 		problems = append(problems, message)
 	}
+	saveRecoveredDelivery := func(content []byte) error {
+		if output.Deliver != plan.DeliverLocal {
+			return nil
+		}
+		rel := strings.TrimSpace(output.DeliveryPath)
+		if rel == "" {
+			rel = filepath.Join("outputs", fmt.Sprintf("%02d-%s", channel.index, sanitizeArtifactName(channel.taskID)), filepath.Base(output.Path))
+		}
+		if channel.artifactDir == "" {
+			output.DeliveryStatus = "failed"
+			return fmt.Errorf("local delivery was declared but recovery has no --artifact-dir destination")
+		}
+		target, err := resolveWithinRoot(channel.artifactDir, rel)
+		if err != nil {
+			output.DeliveryStatus = "failed"
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			output.DeliveryStatus = "failed"
+			return err
+		}
+		if err := writeFileExclusive(target, content, 0o600); err != nil {
+			output.DeliveryStatus = "failed"
+			return err
+		}
+		relative, _ := filepath.Rel(channel.artifactDir, target)
+		output.DeliveryStatus = "saved"
+		output.DeliveryPath = filepath.ToSlash(relative)
+		output.RecoveredPath = output.DeliveryPath
+		return nil
+	}
 	if !output.LocalMapped || output.LocalPath == "" {
 		output.ObservedSHA256 = ""
 		output.HashCheck = "not_checked"
@@ -687,35 +763,13 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 			output.Verification = verification
 			if mismatch {
 				output.Status = deliverableChanged
+				output.DeliveryStatus = ""
+				output.DeliveryPath = ""
+				output.RecoveredPath = ""
+				output.HandoffReady = false
 				output.Error = fmt.Sprintf("Compute file content changed: observed SHA-256 %s does not match recorded original SHA-256 %s; original hash preserved and new bytes are not attributed to the original job", obsOut, origOut)
 				problem("task output " + output.Name + ": " + output.Error)
 				return output, problems, true
-			}
-			if channel.artifactDir != "" && channel.taskID != "" {
-				relDir := filepath.Join("outputs", fmt.Sprintf("%02d-%s", channel.index, sanitizeArtifactName(channel.taskID)))
-				target, err := resolveWithinRoot(channel.artifactDir, filepath.Join(relDir, filepath.Base(output.Path)))
-				if err != nil {
-					output.Status = deliverableUnreadable
-					output.Verification = "recovered-output-path-invalid"
-					output.Error = err.Error()
-					problem("task output " + output.Name + ": " + output.Error)
-					return output, problems, true
-				}
-				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-					output.Status = deliverableUnreadable
-					output.Error = err.Error()
-					problem("task output " + output.Name + ": " + output.Error)
-					return output, problems, true
-				}
-				if err := writeFileExclusive(target, content.Content, 0o600); err != nil {
-					output.Status = deliverableUnreadable
-					output.Verification = "recovered-output-write-failed"
-					output.Error = err.Error()
-					problem("task output " + output.Name + ": " + output.Error)
-					return output, problems, true
-				}
-				relative, _ := filepath.Rel(channel.artifactDir, target)
-				output.RecoveredPath = filepath.ToSlash(relative)
 			}
 			if check == "first_read" {
 				output.Status = deliverableObserved
@@ -725,8 +779,19 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 				problem("task output " + output.Name + ": " + output.Error)
 				return output, problems, true
 			}
+			if deliverErr := saveRecoveredDelivery(content.Content); deliverErr != nil {
+				output.Status = deliverableUnreadable
+				output.Verification = "local-delivery-write-failed"
+				output.Error = deliverErr.Error()
+				problem("task output " + output.Name + ": " + output.Error)
+				return output, problems, true
+			}
 			output.Status = planDeliverableVerified
-			output.Verification = "compute-file-sha256-matches-original-and-format"
+			if output.DeliveryStatus == "saved" {
+				output.Verification = "compute-file-sha256-matches-original-and-local-delivery"
+			} else {
+				output.Verification = "compute-file-sha256-matches-original-and-format"
+			}
 			output.HandoffReady = true
 			return output, problems, false
 		}
@@ -777,15 +842,39 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 	output.ObservedSHA256 = obsOut
 	output.HashCheck = check
 	output.Verification = verification
-	if err := validateLocalContent(output.LocalPath, output.LocalPath, digest.Bytes); err != nil {
-		output.Status = deliverableInvalid
-		output.Verification = "local-format-invalid"
-		output.Error = err.Error()
-		problem("task output " + output.Name + " is invalid: " + output.Error)
-		return output, problems, true
+	var localBytes []byte
+	if output.Deliver == plan.DeliverLocal || output.Verify == "bytes" {
+		if output.Deliver == plan.DeliverLocal {
+			var readErr error
+			localBytes, readErr = readLocalOutputBytes(output.LocalPath, maxBatchDeliverableBytes)
+			if readErr != nil {
+				output.Status = deliverableUnreadable
+				output.Verification = "local-read-failed"
+				output.Error = readErr.Error()
+				problem("task output " + output.Name + " is unreadable: " + output.Error)
+				return output, problems, true
+			}
+			if err := validateDeliverableBytes(firstNonEmpty(output.Path, output.Name), localBytes); err != nil {
+				output.Status = deliverableInvalid
+				output.Verification = "local-format-invalid"
+				output.Error = err.Error()
+				problem("task output " + output.Name + " is invalid: " + output.Error)
+				return output, problems, true
+			}
+		} else if err := validateLocalContent(output.LocalPath, output.LocalPath, digest.Bytes); err != nil {
+			output.Status = deliverableInvalid
+			output.Verification = "local-format-invalid"
+			output.Error = err.Error()
+			problem("task output " + output.Name + " is invalid: " + output.Error)
+			return output, problems, true
+		}
 	}
 	if mismatch {
 		output.Status = deliverableChanged
+		output.DeliveryStatus = ""
+		output.DeliveryPath = ""
+		output.RecoveredPath = ""
+		output.HandoffReady = false
 		output.Error = fmt.Sprintf("NAS file content changed: observed SHA-256 %s does not match recorded original SHA-256 %s; original hash preserved and new bytes are not attributed to the original job", obsOut, origOut)
 		problem("task output " + output.Name + ": " + output.Error)
 		return output, problems, true
@@ -806,13 +895,35 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 	}
 	if check == "first_read" {
 		output.Status = deliverableObserved
-		output.Error = "no recorded original SHA-256; bytes were read for the first time on this recovery and are not verified against the original job"
+		output.Error = "no recorded original SHA-256; bytes were read for the first time on this recovery and is not verified against the original job"
 		output.HandoffReady = false
 		problem("task output " + output.Name + ": " + output.Error)
 		return output, problems, true
 	}
+	if output.Deliver == plan.DeliverLocal {
+		content := localBytes
+		if content == nil {
+			content, verifyErr = readLocalOutputBytes(output.LocalPath, maxBatchDeliverableBytes)
+			if verifyErr != nil {
+				output.Status = deliverableUnreadable
+				output.Verification = "local-delivery-read-failed"
+				output.Error = verifyErr.Error()
+				problem("task output " + output.Name + ": " + output.Error)
+				return output, problems, true
+			}
+		}
+		if deliverErr := saveRecoveredDelivery(content); deliverErr != nil {
+			output.Status = deliverableUnreadable
+			output.Verification = "local-delivery-write-failed"
+			output.Error = deliverErr.Error()
+			problem("task output " + output.Name + ": " + output.Error)
+			return output, problems, true
+		}
+		output.Verification = "sha256-matches-original-and-local-delivery"
+	} else {
+		output.Verification = "sha256-matches-original-and-format"
+	}
 	output.Status = planDeliverableVerified
-	output.Verification = "sha256-matches-original-and-format"
 	output.HandoffReady = true
 	return output, problems, false
 }
@@ -1202,9 +1313,11 @@ func aggregateRecoveredPlanResult(result *recoverResult, tasks []recoverTaskResu
 			}
 			bundle.Expected++
 			entry := deliverableFile{
-				Name: output.Name, Required: true, Path: output.ServerPath, ServerPath: output.ServerPath,
+				Name: output.Name, Required: true, Path: firstNonEmpty(output.DeliveryPath, output.ServerPath), ServerPath: output.ServerPath,
 				LocalPath: output.LocalPath, Size: int(output.Bytes), SHA256: output.SHA256,
-				Source: output.Source, SourceJob: task.JobID, Verification: output.Verification,
+				Source: output.Source, SourceJob: firstNonEmpty(output.SourceJobID, task.JobID),
+				SourceSessionID: firstNonEmpty(output.SourceSessionID, task.SessionID),
+				Verification:    output.Verification, DeliveryStatus: output.DeliveryStatus, DeliveryPath: output.DeliveryPath,
 				OriginalSHA256: output.OriginalSHA256, ObservedSHA256: output.ObservedSHA256,
 				HashCheck: output.HashCheck, Error: output.Error,
 			}

@@ -35,8 +35,20 @@
 - Keep locally submitted code/hash, derived Pod path, and actual Pod-read source
   separate. A mapped path or preflight `fileexist` check is not byte
   verification; never inject client paths or override `_SASPROGRAMFILE`.
-- CLI-managed plan outputs are isolated by run ID; never claim an old or fixed
-  same-name file as this run's deliverable without a verified provenance rule.
+- CLI-managed plan/workflow/Batch outputs are isolated by run ID; only needed
+  directories below the declared storage root are prepared and verified before
+  program code, and fixed/external paths are never created or rewritten. Never
+  claim an old or fixed same-name file as this run's deliverable without a
+  verified provenance rule.
+- For workflows, keep condition, gate, artifact/handoff, formal delivery, and QC
+  status separate. Condition unmet, required input missing, submission unknown,
+  and execution failure are distinct; a diagnostic branch succeeding after an
+  upstream failure never erases the original failure. Only declared upstream
+  dependencies receive `VIYA_STEP_*` bindings; reuse clears stale values.
+- `verify: bytes` proves only the bytes read and format checked. Only
+  `deliver: local` saves a local delivery package, exclusively into the new
+  artifact directory; verify-only recovery must not claim a saved copy. A
+  changed re-read hash preserves original and observed hashes and fails.
 
 ## QC and evidence
 

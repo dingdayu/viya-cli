@@ -72,6 +72,7 @@ viya-cli compute contexts -o json
 | 任务 | 命令 | 执行模型 |
 | --- | --- | --- |
 | 立即运行一个 SAS 程序 | `run` | Compute session 中的同步作业 |
+| 从单个受审阅文件交付全套 SAS 步骤 | `workflow run` | 单文件 Workflow，每步一个 Compute 作业，可选目标子集 |
 | 运行受检的 SAS DAG | `compute plan run` | 版本化 YAML/JSON 计划，每个任务一个 Compute 作业 |
 | 检查项目与 NAS 映射 | `project check` | 离线清单与存储解析 |
 | 提交临时异步代码 | `job submit` | Job Execution 服务 |
@@ -84,7 +85,7 @@ viya-cli compute contexts -o json
 | 从批准模板创建报表 | `va plan` / `va create` | Visual Analytics 报表操作 |
 | 渲染报表 | `va preview` | PNG/PDF，可指定对象范围 |
 
-`run` 和 `compute plan run` 使用 Compute session；`job` 使用 Job Execution；`batch` 需要 Batch context 和 file set，不能共享 WORK 或宏；`va` 写 SAS Visual Analytics 报表，不是 ODS TLF 文件。
+`run`、`compute plan run` 和 `workflow run` 使用 Compute session；`job` 使用 Job Execution；`batch` 需要 Batch context 和 file set，不能共享 WORK 或宏；`va` 写 SAS Visual Analytics 报表，不是 ODS TLF 文件。
 
 ## 运行、QC 与证据
 
@@ -153,6 +154,35 @@ viya-cli batch collect --file-set fs-123 --job job-123 \
 已有 `.sas` 保留自己的路径初始化、`%include` 和写出逻辑。CLI 管理的输出（默认 `allocation: run`）分配稳定、可持久化的 run ID，写入 `<dir>/<runId>/` 独有的 NAS 目录；中间文件与下游 `from: task.output` 输入引用同一个已解析路径，重跑创建新路径，恢复只读旧路径。固定或外部管理的路径必须显式声明 `allocation: fixed` 与 `verify: reference`；CLI 不改写 SAS 正文，只记录引用，不声称同名文件是本次产生的。临时代码只获得 SAS 端绑定（显式挂载或存储引用推导出的 `VIYA_PROGRAM_PATH`/`VIYA_PROGRAM_DIR`、`VIYA_PROJECT_ROOT`、`VIYA_INPUT_<NAME>`，以及逐输出 `VIYA_OUTPUT_DIR_<KEY>`/`VIYA_OUTPUT_PATH_<KEY>`/`VIYA_OUTPUT_FILE_<KEY>`；仅当所有输出同目录时才设置 `VIYA_OUTPUT_DIR`），复用 session 时显式清空不适用的 CLI 绑定；不覆盖 `_SASPROGRAMFILE`，不执行 autoexec。Git 检出或 stdin 程序仍获得 SAS 端项目/输入绑定，但不注入本机路径。SAS 代码中不出现 Windows 盘符、UNC 或本机路径。
 
 `viya-cli project check --file examples/project.yaml -o json` 离线校验清单并报告已映射/未映射存储。远端路径解析与数据发现分开：对本地映射的 CSV/XLSX Raw 快照输出受控、无记录行的字段名、推断类型、标签（有则给）和缺失计数；未映射或 SAS 专用格式（如 `sas7bdat`）明确标为 `uncheckable`。清单声明、本地实际观测与不可检查分开报告，绝不返回记录值；离线检查无网络调用、无写入。
+
+## 单文件 Workflow
+
+```bash
+viya-cli workflow check --file examples/workflow.yaml --mount root=/mnt/sas/demo -o json
+viya-cli workflow run --file examples/workflow.yaml \
+  --mount root=K:/project/cm000/00000/demo \
+  --artifact-dir ./artifacts/delivery-001 -o json
+viya-cli workflow run --file examples/workflow.yaml --target qc \
+  --mount root=/mnt/sas/demo --artifact-dir ./artifacts/qc-001 -o json
+```
+
+`workflow` 为新的单文件格式恢复顶层命令名（`kind: sas-workflow`、`version: 1`，schema 见 [workflow.schema.json](workflow.schema.json)）。它不是任何已移除旧格式的兼容别名或迁移入口；旧格式或版本不匹配会得到清楚的版本/格式错误。一个文件可选声明研究标识、输入快照、SAS 端 `root`、默认项、步骤、命名产物、本地交付和顶层验收条件；简短的 QC 演练可以不写研究元数据，也无需再建 `project.yaml` 或 `plan.yaml`。本机 Windows/UNC/Linux 挂载仍由命令行或环境配置独立提供（`--mount`、`VIYA_CLI_STORAGE_MOUNTS`、`VIYA_CLI_MOUNT_<STORAGE>`），不写入共享 Workflow。
+
+本工具从本地审阅过的文件发起一轮 SAS 批量运行和验收。官方 Job Flow 负责已部署作业的编排、触发与调度；`workflow` 不创建官方作业定义、部署对象或定时器。它不扫描目录寻找 `.sas`：`workflow run` 默认执行文件显式列出的全部步骤，或通过 `--target step` 只执行该目标及必要上游（`workflow check` 会展示选择范围）。`check` 离线只读，展示程序、依赖条件、输入、命名产物、成功条件、验收范围和已知通道限制；`run` 复用同一预检。`workflow --help` 只保留简短的用途、输入、命令和示例说明。
+
+依赖规则有界且明确：`depends: [prepare]` 表示 `prepare` 满足成功条件；也可显式写 `prepare.Succeeded`；`prepare.Failed` 可启动诊断分支。多个条件默认 AND；不支持 OR、任意表达式求值、shell 插值、循环、动态模板或自动重试。步骤 ID 是不含点或分隔符的 SAS 安全标识，保证 `step.output` 引用和状态绑定无歧义。`inputs.from: prepare.analysis` 自动加入数据依赖和必需交接，不必在 `depends` 重复；绝不按数组顺序、碰巧同名文件或目录扫描猜依赖。诊断分支在上游失败后仍可执行，但不能抹掉原失败步骤或让整体变成成功。
+
+步骤成功条件可解释：Compute 作业确认终止且执行成功，配置的 SAS 日志门禁通过，并满足本步骤声明的必需产物/交接条件。warnings 是否允许由明确的 `qc` 门禁决定（`errors` 允许 warning，`warnings`/`strict` 拒绝）。执行状态、日志门禁、产物/交接状态、正式交付和独立 QC 分开记录；受理、未知、部分或仅有路径都不能冒充成功。步骤默认使用隔离 Compute session；显式 `session` 组同一时刻只运行一个作业，且必须由依赖确定顺序。条件未满足（`workflow.condition_unmet`）、必需输入缺失（`workflow.input_missing`）、提交未知和执行失败分别报告；独立分支继续，本地中断只停止新派发并保留已提交 ID，`recover` 只查询和收集，不自动续派发或重新提交。
+
+对每个已声明上游依赖，临时 SAS 代码获得三项受控绑定：
+`VIYA_STEP_<ID>_EXECUTION`（`succeeded`、`warning`、`failed`、`canceled`、`timed_out`、`unknown`、`blocked`、`not_started`）、
+`VIYA_STEP_<ID>_GATE`（`passed`、`failed`、`incomplete`、`not_run`）和
+`VIYA_STEP_<ID>_ARTIFACTS`（`satisfied`、`incomplete`、`not_declared`、`not_evaluated`）。只绑定声明过的依赖；未知引用在预检拒绝。复用 session 时清空未绑定的 Workflow 状态变量；不向 SAS 注入完整日志、任意 JSON、客户端绝对路径或 secret。
+
+CLI 管理的（`allocation: run`）输出目录会在目标 Compute 作业执行程序正文前准备并验证：SAS `DLCREATEDIR` 只创建授权存储根内本次运行需要的目录（父目录自上而下），`FILEEXIST` 验证，缺失或无权限时以明确错误中止，不再报迟到的 `Physical file does not exist`。程序员无需推算 run ID；声明的固定或外部管理路径绝不创建或改写。Batch 中由 CLI 管理的 NAS 输出也会加入同样的准备。
+
+`verify: bytes` 读取、核验字节并计算 SHA-256，这本身不等于已保存本地交付包。声明 `deliver: local` 会把核验通过的字节排他写入新制品目录，记录 `deliveryStatus: saved`、相对 `deliveryPath`、大小、SHA-256、来源通道及原始 job/session ID。仅核验输出保持 `verified`，不称为 downloaded。恢复只读原路径/原资源，不重提；只有核验匹配时才重新保存本地交付，重读哈希变化时保留原始和观测两份哈希并报错，不把新字节归到原作业。
+
 ## Compute 计划
 
 ```bash
@@ -166,11 +196,11 @@ viya-cli compute plan run --file examples/plan.yaml \
   --artifact-dir ./artifacts/tfl-001 -o json
 ```
 
-`compute plan` 是版本化 DAG（`kind: compute-plan`、`version: 1`），不是 Studio Flow、Job Flow 或 GitHub Actions。节点有稳定 `id` 和显式 `needs`；数组顺序和碰巧相同的路径都不产生依赖。`check` 全程离线：读取本地文件、解析项目路径，输出图、会话、程序、输入、产物和能力限制，不做认证、网络请求或写入。`run` 复用同一预检，空程序、无效路径/绑定、环、未知引用、重复 ID、解析后的输出冲突、已映射但缺失的声明输入或无法满足的核验模式都会在远端提交前拒绝。有本地映射时缺失输入明确报错；无映射时标为 `unverified`，不推断缺失。
+`compute plan` 是版本化 DAG（`kind: compute-plan`、`version: 1`），不是 Studio Flow、Job Flow 或 GitHub Actions。其 schema 和语义与新的单文件 `workflow` 并存且保持不变：仍只用显式 `needs`，没有条件表达式或 Workflow 自动依赖推断。节点有稳定 `id` 和显式 `needs`；数组顺序和碰巧相同的路径都不产生依赖。`check` 全程离线：读取本地文件、解析项目路径，输出图、会话、程序、输入、产物和能力限制，不做认证、网络请求或写入。`run` 复用同一预检，空程序、无效路径/绑定、环、未知引用、重复 ID、解析后的输出冲突、已映射但缺失的声明输入或无法满足的核验模式都会在远端提交前拒绝。有本地映射时缺失输入明确报错；无映射时标为 `unverified`，不推断缺失。
 
 任务默认使用隔离 Compute session。需要传递 WORK 或宏时，让任务使用同一个显式 `session`：该组同一时刻只允许一个作业，且组内任务必须由 `needs` 确定顺序。分支通过持久化数据交接（`from: prepare.analysis`），而不是靠共享 session。每个任务分开记录节点执行（`executionStatus`）、日志门禁（`logGateStatus`/`qc`）与产物状态（`artifactStatus`/`outputs`）。失败任务阻断其依赖节点，独立分支继续；下游只在其显式依赖与所需输入满足约定后启动。缺失、不可读、损坏或未达到声明验证级别的输入会阻断消费节点并指出具体输入。参考路径本身不能放行依赖：无本地挂载时可用 pod 内 SAS 存在性检查作为内部交接条件，并与正式字节交付分开记录。只有完整 SAS 日志中唯一、精确输出的标记才可信；SAS 源码回显、重复/冲突标记、格式错误标记、缺标记以及部分/缺失日志都会阻断依赖节点。
 
-产物是项目存储路径。CLI 管理的输出使用上述 run ID 目录，并保留 `declaredPath`（模板）、`path`/`serverPath`（实际路径）、来源、核验方式、大小和 SHA-256。`verify: bytes` 使用本机挂载，或在链接候选 SDK（临时 `go.work`）时使用只读 Compute 文件通道，执行范围、大小、媒体类型、完整性、格式和 SHA-256 校验并拒绝空文件和明显损坏的 PDF/RTF；无通道时 `verify: reference` 只记录服务器路径并明确未核验字节，不是正式字节交付。任务 `source` 分开记录本地提交代码/哈希、推导 Pod 路径和实际 Pod 读取来源。`role: intermediate` 标记非 TFL 数据交接件。无法核验的必需产物在提交前拒绝或阻断消费节点；仍有恢复价值的 session 保留，清理状态如实记录且不覆盖原始失败原因。
+产物是项目存储路径。CLI 管理的输出使用上述 run ID 目录，并保留 `declaredPath`（模板）、`path`/`serverPath`（实际路径）、来源、核验方式、交付状态、大小和 SHA-256。`verify: bytes` 使用本机挂载，或在链接候选 SDK（临时 `go.work`）时使用只读 Compute 文件通道；校验范围、大小、媒体类型、完整性、格式和 SHA-256 并拒绝空文件和明显损坏的 PDF/RTF。Compute 文件身份支持服务返回完整 `path`，也支持“父目录 `path` + 单一合法文件名 `name`”，解析结果必须精确等于声明文件；错误名称/父目录、点段、空身份和不安全路径仍拒绝。`deliver: local` 还会把核验通过的字节排他写入制品目录并记录位置、字节数、哈希和来源/job/session ID；仅核验保持 `verified`，不称 downloaded。无挂载且无通道时 `verify: reference` 只记录服务器路径并明确未核验字节，不是正式字节交付。`role: intermediate` 标记非 TFL 数据交接件。CLI 管理的运行目录在程序正文前于授权存储根内创建并验证；固定路径绝不触碰。无法核验的必需产物在提交前拒绝或阻断消费节点；仍有恢复价值的 session 保留，清理状态如实记录且不覆盖原始失败原因。
 
 `--include-output` 在计划 JSON 中内嵌原始日志/listing；默认不内嵌。诊断区分 `logLine`（及兼容 `line`）与仅在有已验证映射时才填写的 `sourceFile`/`sourceLine`，无法映射不猜。本地等待中断时保留已提交 job ID 和 session，不自动重提；提交无 job ID 记为 `submission_unknown` 并保留 session。
 
@@ -224,7 +254,7 @@ viya-cli skills install --dir ./skills
 ## 输出契约
 
 - 文本摘要是人工摘要：状态、QC、诊断、ID、制品位置和警告。完整证据请看制品文件。
-- 主线使用 `-o json` 时，包括预检和可预期失败在内都输出一个可解析对象，核心操作带 `schemaVersion: 1`；契约见 [result.schema.json](result.schema.json)，覆盖 `run`、Compute plan check/run、Batch run/collect、Job Request execute、`recover` 和 `project check`。允许兼容新增字段；不兼容语义变更显式升级 `schemaVersion`。
+- 主线使用 `-o json` 时，包括预检和可预期失败在内都输出一个可解析对象，核心操作带 `schemaVersion: 1`；契约见 [result.schema.json](result.schema.json)，覆盖 `run`、`workflow` check/run、Compute plan check/run、Batch run/collect、Job Request execute、`recover` 和 `project check`。允许兼容新增字段；不兼容语义变更显式升级 `schemaVersion`。
 - `submissionStatus` 区分 `not_submitted`、`submitting`、`submission_rejected`、`accepted`、`submission_unknown` 和 `remote_terminated`。`recoveryStatus` 区分 `query_succeeded`、`still_running`、`execution_failed_evidence_complete`、`incomplete` 和 `submission_unknown`。不能只看 `ok`，同时检查 `status`、`qc.status`、`evidence.*.status`、`deliverables`、`sourceVerification`、`recoveryStatus`、`limitations`、`errorCode` 和 `phase`。
 - 诊断分开 `logLine` 与 `sourceFile`/`sourceLine`；后续错误不覆盖较早的执行或收集原因。
 - 退出码：0 通过，1 一般失败，2 用法/预检，3 认证，4 QC 门禁，5 制品/证据。
@@ -242,14 +272,16 @@ viya-cli recover --run-record ./artifacts/tlf-001 \
 
 `recover` 只读，在构造客户端前零网络校验记录 schema/版本、endpoint、`kind`/`backend` 一致性和适用项目身份。缺 endpoint、无效记录、错环境/项目/后端或不支持类型都会在零请求下失败且 `environmentVerified=false`。之后只按原 ID 读取现有 Compute job/日志、Batch job/file set 或 Job Execution job/日志，绝不提交、取消或删除。可以更换本机 NAS 映射，SAS 端路径、run ID 和原 ID 不变。
 
-恢复结果显式区分 `query_succeeded`、`still_running`（运行中的日志/产物不作为最终证据）、`execution_failed_evidence_complete`（执行失败但证据完整，`ok=false`）、`incomplete` 和 `submission_unknown`。计划恢复把每个已终止任务实际读到的 log/listing 写到 `<artifact-dir>/tasks/NN-<id>/`，记录证据状态、路径和 SHA-256；默认 JSON 不含原始文本，`--include-output` 才返回。制品/结果写盘失败会设置 `artifactError`、保留原始失败原因、返回非零，绝不报已保全。重验 NAS 产物时保留原 `SHA-256`，记录并比较本次观测值：不一致报告 changed/inconsistent，新字节不归到原 job；缺少原哈希明确标为首次读取，不声称与原证据核对。固定路径或纯引用不能证明产物来源。
+恢复结果显式区分 `query_succeeded`、`still_running`（运行中的日志/产物不作为最终证据）、`execution_failed_evidence_complete`（执行失败但证据完整，`ok=false`）、`incomplete` 和 `submission_unknown`。Workflow 恢复在本地存在原文件时校验记录的 workflow 身份，复用同一任务/证据路径，绝不派发新步骤。计划/Workflow 恢复把每个已终止任务实际读到的 log/listing 写到 `<artifact-dir>/tasks/NN-<id>/`，记录证据状态、路径和 SHA-256；默认 JSON 不含原始文本，`--include-output` 才返回。制品/结果写盘失败会设置 `artifactError`、保留原始失败原因、返回非零，绝不报已保全。重验产物时保留原 `SHA-256`，记录并比较本次观测值：不一致报告 changed/inconsistent，新字节不归到原 job；缺少原哈希明确标为首次读取，不声称与原证据核对。仅核验输出恢复时不写本地交付副本；`deliver: local` 只在核验匹配时排他写入新制品目录并记录相对位置、字节数、哈希、来源通道和原 job/session ID。固定路径或纯引用不能证明产物来源。
 
 ## 迁移说明
 
 - `run` 文本输出默认是摘要；`--print-log` 打印已收集的日志/listing，失败时同样生效。JSON 仅在 `--include-output` 时包含原始文本。
 - `batch run` JSON 默认不含 STDOUT/STDERR；正式 Batch 交付（声明预期文件）要求已验证 job/file set 关联与字节核验的独立 SAS log，日志从 job/file set 元数据自动发现；`--rem-log-path` 是唯一公开的 Batch 原生日志路径选项（Pod 绝对路径或相对于远端输出目录的裸文件名）。新界面移除 run 侧日志覆盖与公开 NAS 日志选项；带 NAS 日志引用的历史记录仍可只读恢复。`batch collect --log-file` 只选择 file set 中已存在的日志。普通下载使用 `batch collect --download-only`；从持久化 ID 恢复请用 `recover --run-record`，不重提作业。
 - `run`、`compute plan`、`batch` 支持 `--project`/`--mount` 的按路径段 client→Pod 映射，按运行绑定 SAS 端程序路径/目录变量，并在复用 session 时刷新/清空旧值；不覆盖 `_SASPROGRAMFILE`，不向 SAS 注入本机路径。结果 `source` 分开记录本地提交代码/哈希、推导 Pod 路径和实际 Pod 读取来源/file set 成员。
-- CLI 管理的 plan 输出写入声明路径下的本次 run ID 目录，不再直接写声明模板路径；外部管理的固定路径请显式使用 `allocation: fixed` + `verify: reference`。
+- CLI 管理的 plan/workflow/Batch 输出目录在程序写出前于授权存储根内创建并验证（SAS `DLCREATEDIR` + `FILEEXIST`/abort）；固定或外部管理路径绝不创建或改写。输出写入声明路径下的本次 run ID 目录，不再直接写声明模板路径；外部管理的固定路径请显式使用 `allocation: fixed` + `verify: reference`。`deliver: local` 才把核验字节排他保存到制品目录；`verify: bytes` 单独使用时仅核验。
+- 新 `workflow` 命令为新的单文件 `sas-workflow` 版本 1 格式恢复名称（条件依赖、`inputs.from` 自动上游依赖、状态绑定、顶层验收、可选 `--target`）。它不是旧格式兼容别名；`compute plan` 的 schema 与语义保持不变。
+- `workflow --help` 只显示简短用途/输入/命令/示例；与官方 Job Flow（负责已部署作业编排、触发与调度，本 CLI 不创建作业定义或定时器）的区别集中在双语文档和 Skill 中说明。
 - 默认 QC 会让“已完成但日志含 SAS ERROR”的作业失败；`--qc off` 恢复只记录诊断。
 - `job cancel` 更新状态（`PUT .../state?value=canceled`），不再 DELETE 作业记录。
 - `session cleanup` 默认只预览；只有 `--apply` 会删除，`--dry-run=false` 单独使用会报错。活跃 session、其他用户的 session 和归属不可核验的 session 会跳过。
@@ -270,10 +302,11 @@ viya-cli recover --run-record ./artifacts/tlf-001 \
 | Compute log/listing | typed 行类型、分页、回退、空/缺失/部分、重复/错位/短页/中断 | 目标 Compute 版本的媒体类型与分页行为 |
 | Job Execution | request 提交、request 版本快照、状态更新、`logLocation`、同源、有界等待失败、明显 HTML/JSON 错误日志保守拒绝；候选 SDK 在临时 `go.work` 下的有界媒体类型/状态读取 | 目标版本的 provider 日志媒体类型与异步行为；固定 SDK v1.1.0 仍缺少媒体类型元数据 |
 | Batch | returnCode、默认独立 SAS log 发现、缺失/歧义导致正式交付失败并保留 file set、`--rem-log-path` 绝对/裸路径语义及映射/引用收集、v1/v2 字段隔离、适配器预检拒绝、隐藏旧 NAS 标志与历史恢复、`batch collect --log-file` 仅选择、超时保留、checkpoint ID、响应丢失不重试、项目/NAS 路径解析（mock） | Batch REST v1/v2 原生 `logFile`/`listFile`/`outputDir` 落点、权限/lockdown、默认 file set 日志布局、Pod 日志映射收集、NAS 程序启动支持、上传程序/读 NAS Raw/写 NAS TFL/独立 SAS log 混合交接 |
-| Compute 计划 | 离线解析服务端/本机路径冲突、run ID 输出隔离、fixed 引用语义、DAG 输入门禁、严格存在性标记解析、session 清理保留/决策、SYSCC=4 warning、`--include-output`、共享程序路径/目录绑定与旧值清理、候选 SDK 无挂载 Compute 文件核验 | 真实 Compute session 限制、媒体类型、pod 内存在性检查行为、Compute 文件接口可用性/lockdown、Windows SMB 与 Linux NFS 同快照与只读恢复 |
+| 单文件 Workflow | 单文件串行/扇出汇聚/独立 QC、`depends` 成功与 `.Failed` 诊断分支、`inputs.from` 自动依赖、条件/输入/产物缺失阻断且独立分支继续、状态三元组绑定与共享 session 清旧值、`--target` 范围、预检零提交、旧 `compute plan` 回归（mock） | 真实 Viya 单文件整套交付、QC 目标步骤重跑、SAS 端 status 绑定与真实 ODS/QC 负例 |
+| Compute 计划 | 离线解析服务端/本机路径冲突、run ID 输出隔离、fixed 引用语义、DAG 输入门禁、严格存在性标记解析、session 清理保留/决策、SYSCC=4 warning、`--include-output`、共享程序路径/目录绑定与旧值清理、Compute 文件完整路径/父目录+名字身份校验、运行目录 DLCREATEDIR/验证代码与失败标记、`deliver: local` 与仅核验分离、候选 SDK 无挂载 Compute 文件核验 | 真实 Compute session 限制、媒体类型、pod 内存在性检查行为、Compute 文件接口可用性/lockdown、真实 SAS 运行目录创建/权限、Windows SMB 与 Linux NFS 同快照与只读恢复 |
 | 项目/NAS 映射与数据发现 | Windows 盘符/UNC/Linux NFS 按路径段 client↔Pod 映射、嵌套根、边界、符号链接、空格/`+`/非 ASCII、冲突、无挂载引用、无记录行 CSV/XLSX 发现 | 真实 SMB/NFS 挂载语义、Windows 大小写行为、授权环境上的 SAS `sas7bdat` 探查 |
-| 运行记录与恢复 | POST 前 `submitting` 持久化、明确拒绝/未知区分、POST 后杀进程、ID 持久化、缺 endpoint/错后端零请求校验、运行中/失败证据完整/不完整恢复、SYSCC 与策略复用及旧记录不伪造 QC、逐节点日志落盘与 `--include-output`、NAS 原哈希比较/首次读取区分、写盘失败、历史 NAS 日志记录恢复、候选 SDK Compute 文件读取/恢复 | 真实保留 session/file set 的恢复与目标端点身份 |
-| 结果契约 | run/plan/Batch/job/recover/project 的 JSON schema 与真实 mock 输出校验，含 `source`、`logDiscovery`、`reference`/`ambiguous` 证据及 `recoveredPath`；预检失败 JSON | 部署相关额外媒体/错误字段 |
+| 运行记录与恢复 | POST 前 `submitting` 持久化、明确拒绝/未知区分、POST 后杀进程、ID 持久化、缺 endpoint/错后端零请求校验、运行中/失败证据完整/不完整恢复、SYSCC 与策略复用及旧记录不伪造 QC、逐节点日志落盘与 `--include-output`、NAS 原哈希比较/首次读取区分、写盘失败、历史 NAS 日志记录恢复、Workflow 记录与 workflow 文件身份校验、仅核验不落盘/`deliver: local` 恢复/哈希变化双观测、候选 SDK Compute 文件读取/恢复、恢复无第二次 POST | 真实保留 session/file set 的恢复与目标端点身份 |
+| 结果契约 | run/workflow/plan/Batch/job/recover/project 的 JSON schema 与真实 mock 输出校验，含 `source`、`logDiscovery`、`reference`/`ambiguous` 证据、`deliveryStatus`/`deliveryPath`/`sourceSessionId`、`recoveredPath`；预检失败 JSON | 部署相关额外媒体/错误字段 |
 | 合成研究 | 实际 CSV/XLSX 快照、期望 cells、SAP 4 受试者/8 访视；SAS `qc.sas` 从原始快照独立重算表格分母与 listing cells 并与实际 cells 比较；Go 期望文件校验仅作辅助 | 真实 SAS 执行 ODS 和 QC 程序（含分母/访视值/缺失值篡改负例）、ODS 视觉复核、与官方 `sas-viya` 执行同一合成任务的对比 |
 | Windows | CI 构建/vet/单测及路径/挂载单测 | 实机安装与映射盘运行（部署验收；本地交叉编译不等于原生 CI） |
 | Studio 代码导出 | 请求/响应契约、空代码拒绝、不执行 | `getGeneratedCode` 可用性、路径语义、读取会话副作用 |
@@ -293,7 +326,14 @@ viya-cli project check --file examples/project.yaml \
 
 viya-cli compute contexts -o json
 
-# 离线预检合成菱形（零远端请求）
+# 离线预检单文件整套交付（零远端请求）
+viya-cli workflow check --file examples/workflow.yaml \
+  --mount root=/mnt/sas/project/cm000/00000/demo -o json
+viya-cli workflow run --file examples/workflow.yaml \
+  --mount root=/mnt/sas/project/cm000/00000/demo \
+  --artifact-dir ./artifacts/workflow-001 -o json
+
+# 离线预检保留的合成菱形 compute plan（零远端请求）
 viya-cli compute plan check --file examples/plan.yaml \
   --mount shared=/mnt/sas/project/cm000/00000/demo \
   --mount tfl=/mnt/sas/project/cm000/00000/demo/tfl -o json
@@ -339,6 +379,7 @@ viya-cli va preview --id <new-report-id> --format png --out ./preview/report.png
 
 只使用合成数据。仓库中不得出现真实租户 URL、凭证、研究数据或生产日志。
 
+- `examples/workflow.yaml`：同一合成交付的单文件 Workflow 示例，含可选研究元数据、输入快照、`deliver: local` 产物和验收条件。
 - `examples/plan.yaml`、`examples/plan.json`：读取声明 Raw 快照的 `prepare -> {table, listing} -> qc` 菱形示例。产物使用 `verify: bytes`，检查时需要 mount；CLI 管理输出按 run ID 隔离。
 - `examples/plan-reference.yaml`：同一 DAG 的远端引用版，适用于无 NAS 挂载的客户端。
 - `examples/project.yaml`：机器无关的存储根、引用、TFL Shell、运行默认值和复核规则。
@@ -349,7 +390,7 @@ viya-cli va preview --id <new-report-id> --format png --out ./preview/report.png
 - `examples/macros/setup.sas`：合成共享宏模板。
 - `examples/sas/`：菱形示例合成 SAS 程序及 `negative-error.sas` 负例。
 - `examples/report.yaml`：Visual Analytics 模板 spec
-- `compute-plan.schema.json`、`project.schema.json`、`report.schema.json`、`result.schema.json`：版本化输入与结果 schema
+- `workflow.schema.json`、`compute-plan.schema.json`、`project.schema.json`、`report.schema.json`、`result.schema.json`：版本化输入与结果 schema
 - `skills/clinical-stats/`：内嵌 Agent Skill 与 references
 
 ## 帮助与贡献

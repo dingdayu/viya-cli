@@ -13,6 +13,7 @@ import (
 
 	"github.com/dingdayu/viya-cli/internal/plan"
 	"github.com/dingdayu/viya-cli/internal/project"
+	"github.com/dingdayu/viya-cli/internal/workflow"
 )
 
 // planIssue is the CLI form of a plan or project validation problem.
@@ -68,6 +69,7 @@ type planOutputSummary struct {
 	Role        string `json:"role,omitempty"`
 	Verify      string `json:"verify"`
 	Allocation  string `json:"allocation,omitempty"`
+	Deliver     string `json:"deliver,omitempty"`
 	ServerPath  string `json:"serverPath,omitempty"`
 	LocalPath   string `json:"localPath,omitempty"`
 	LocalMapped bool   `json:"localMapped,omitempty"`
@@ -75,17 +77,56 @@ type planOutputSummary struct {
 	Error       string `json:"error,omitempty"`
 }
 
+type planConditionSummary struct {
+	Task        string `json:"task"`
+	On          string `json:"on"`
+	Implicit    bool   `json:"implicit,omitempty"`
+	Description string `json:"description"`
+}
+
+type workflowStudySummary struct {
+	Protocol          string `json:"protocol,omitempty"`
+	SAPVersion        string `json:"sapVersion,omitempty"`
+	TFLVersion        string `json:"tflVersion,omitempty"`
+	DenominatorSource string `json:"denominatorSource,omitempty"`
+}
+
+type workflowInputSummary struct {
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	ServerPath  string `json:"serverPath,omitempty"`
+	LocalPath   string `json:"localPath,omitempty"`
+	LocalMapped bool   `json:"localMapped,omitempty"`
+	LocalExists bool   `json:"localExists,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Snapshot    string `json:"snapshot,omitempty"`
+	Format      string `json:"format,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+type workflowSummary struct {
+	Root       string                 `json:"root,omitempty"`
+	Study      *workflowStudySummary  `json:"study,omitempty"`
+	Inputs     []workflowInputSummary `json:"inputs,omitempty"`
+	Acceptance []string               `json:"acceptance,omitempty"`
+	Target     string                 `json:"target,omitempty"`
+	Selected   []string               `json:"selectedSteps,omitempty"`
+}
+
 type planTaskSummary struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name,omitempty"`
-	Needs       []string            `json:"needs,omitempty"`
-	Session     string              `json:"session"`
-	SessionMode string              `json:"sessionMode"`
-	QC          string              `json:"qc"`
-	Program     planProgramSummary  `json:"program"`
-	Inputs      []planInputSummary  `json:"inputs,omitempty"`
-	Outputs     []planOutputSummary `json:"outputs,omitempty"`
-	Variables   []string            `json:"variables,omitempty"`
+	ID               string                 `json:"id"`
+	Name             string                 `json:"name,omitempty"`
+	Needs            []string               `json:"needs,omitempty"`
+	Conditions       []planConditionSummary `json:"conditions,omitempty"`
+	SuccessCondition string                 `json:"successCondition,omitempty"`
+	StatusBindings   []string               `json:"statusBindings,omitempty"`
+	Session          string                 `json:"session"`
+	SessionMode      string                 `json:"sessionMode"`
+	QC               string                 `json:"qc"`
+	Program          planProgramSummary     `json:"program"`
+	Inputs           []planInputSummary     `json:"inputs,omitempty"`
+	Outputs          []planOutputSummary    `json:"outputs,omitempty"`
+	Variables        []string               `json:"variables,omitempty"`
 }
 
 type planInputSummary struct {
@@ -125,6 +166,7 @@ type planCheckResult struct {
 	File          string               `json:"file"`
 	PlanSHA256    string               `json:"planSha256"`
 	Project       *planProjectSummary  `json:"project,omitempty"`
+	Workflow      *workflowSummary     `json:"workflow,omitempty"`
 	Mounts        []planMountSummary   `json:"mounts,omitempty"`
 	Graph         plan.Graph           `json:"graph"`
 	Sessions      []planSessionSummary `json:"sessions"`
@@ -143,6 +185,8 @@ type planCheckOptions struct {
 	qc          string
 	maxParallel int
 	offline     bool
+	workflow    bool
+	target      string
 }
 
 // checkPlan is the shared preflight for `compute plan check` and
@@ -150,10 +194,41 @@ type planCheckOptions struct {
 // Viya.
 func checkPlan(opts planCheckOptions) (planCheckResult, plan.Plan, *project.Manifest, project.MountSet, error) {
 	result := planCheckResult{SchemaVersion: cliResultSchemaVersion, Kind: plan.Kind, Graph: plan.Graph{Order: []string{}, Levels: [][]string{}, Edges: []plan.Edge{}}, Sessions: []planSessionSummary{}, Tasks: []planTaskSummary{}}
-	loaded, issues, err := plan.Load(opts.file)
-	if err != nil {
-		result.Error = err.Error()
-		return result, plan.Plan{}, nil, project.MountSet{}, err
+	if opts.workflow {
+		result.Kind = workflow.Kind
+	}
+	var loaded plan.Plan
+	var manifest *project.Manifest
+	var issues []plan.Issue
+	var err error
+	if opts.workflow {
+		var doc workflow.Document
+		loaded, manifest, doc, issues, err = workflow.Load(opts.file)
+		if err != nil {
+			result.Error = err.Error()
+			return result, plan.Plan{}, nil, project.MountSet{}, err
+		}
+		result.Workflow = summarizeWorkflow(loaded, doc)
+		if target := strings.TrimSpace(opts.target); target != "" {
+			filtered, targetIssue := filterWorkflowTarget(loaded, target)
+			if targetIssue != nil {
+				issues = append(issues, *targetIssue)
+				result.Workflow.Target = target
+			} else {
+				loaded = filtered
+				result.Workflow.Target = target
+				result.Workflow.Selected = append([]string(nil), selectedTaskIDs(loaded.Tasks)...)
+				if result.Workflow.Acceptance != nil {
+					result.Workflow.Acceptance = append([]string(nil), loaded.Acceptance...)
+				}
+			}
+		}
+	} else {
+		loaded, issues, err = plan.Load(opts.file)
+		if err != nil {
+			result.Error = err.Error()
+			return result, plan.Plan{}, nil, project.MountSet{}, err
+		}
 	}
 	result.File = loaded.Path
 	result.Name = loaded.Name
@@ -175,56 +250,63 @@ func checkPlan(opts planCheckOptions) (planCheckResult, plan.Plan, *project.Mani
 		result.Mounts = append(result.Mounts, planMountSummary{Storage: mount.Storage, LocalRoot: mount.LocalRoot})
 	}
 	sort.Slice(result.Mounts, func(i, j int) bool { return result.Mounts[i].Storage < result.Mounts[j].Storage })
-
-	var manifest *project.Manifest
-	projectPath := strings.TrimSpace(opts.project)
-	switch {
-	case projectPath != "" && !filepath.IsAbs(projectPath):
-		// A --project flag is a local CLI path and resolves from the current
-		// directory.
-		absolute, absErr := filepath.Abs(projectPath)
-		if absErr != nil {
-			issues = append(issues, plan.Issue{Severity: "error", Field: "project", Message: absErr.Error()})
-		} else {
-			projectPath = absolute
-		}
-	case projectPath == "":
-		projectPath = strings.TrimSpace(loaded.Project)
-		if projectPath != "" && !filepath.IsAbs(projectPath) {
-			// The plan's project field is relative to the plan file.
-			projectPath = filepath.Join(loaded.Dir, projectPath)
-		}
-	}
-	if projectPath != "" {
-		loadedManifest, projectIssues, loadErr := project.Load(projectPath)
-		if loadErr != nil {
-			issues = append(issues, plan.Issue{Severity: "error", Field: "project", Message: loadErr.Error()})
-		} else {
-			manifest = &loadedManifest
-			for _, issue := range projectIssues {
-				severity := issue.Severity
-				issues = append(issues, plan.Issue{Severity: severity, Field: "project." + issue.Field, Message: issue.Message})
-			}
-			summary := planProjectSummary{
-				Name:     loadedManifest.Name,
-				Path:     loadedManifest.Path,
-				Kind:     loadedManifest.Kind,
-				Version:  loadedManifest.Version,
-				Storages: len(loadedManifest.Storage),
-				Study:    loadedManifest.Study.Protocol,
-				SAP:      loadedManifest.Study.SAP.Version,
-				TFLCount: len(loadedManifest.TFL),
-				RawCount: len(loadedManifest.Raw),
-				Outputs:  len(loadedManifest.Outputs),
-			}
-			if loadedManifest.Review.Required || loadedManifest.Review.Independent {
-				summary.Review = "required"
-			}
-			result.Project = &summary
-			issues = append(issues, planProjectConflictIssues(loaded, loadedManifest)...)
-		}
+	if opts.workflow {
+		issues = append(issues, checkWorkflowInputs(&result, manifest, mounts)...)
 	}
 
+	if !opts.workflow {
+		projectPath := strings.TrimSpace(opts.project)
+		switch {
+		case projectPath != "" && !filepath.IsAbs(projectPath):
+			// A --project flag is a local CLI path and resolves from the current
+			// directory.
+			absolute, absErr := filepath.Abs(projectPath)
+			if absErr != nil {
+				issues = append(issues, plan.Issue{Severity: "error", Field: "project", Message: absErr.Error()})
+			} else {
+				projectPath = absolute
+			}
+		case projectPath == "":
+			projectPath = strings.TrimSpace(loaded.Project)
+			if projectPath != "" && !filepath.IsAbs(projectPath) {
+				// The plan's project field is relative to the plan file.
+				projectPath = filepath.Join(loaded.Dir, projectPath)
+			}
+		}
+		if projectPath != "" {
+			loadedManifest, projectIssues, loadErr := project.Load(projectPath)
+			if loadErr != nil {
+				issues = append(issues, plan.Issue{Severity: "error", Field: "project", Message: loadErr.Error()})
+			} else {
+				manifest = &loadedManifest
+				for _, issue := range projectIssues {
+					severity := issue.Severity
+					issues = append(issues, plan.Issue{Severity: severity, Field: "project." + issue.Field, Message: issue.Message})
+				}
+				summary := planProjectSummary{
+					Name:     loadedManifest.Name,
+					Path:     loadedManifest.Path,
+					Kind:     loadedManifest.Kind,
+					Version:  loadedManifest.Version,
+					Storages: len(loadedManifest.Storage),
+					Study:    loadedManifest.Study.Protocol,
+					SAP:      loadedManifest.Study.SAP.Version,
+					TFLCount: len(loadedManifest.TFL),
+					RawCount: len(loadedManifest.Raw),
+					Outputs:  len(loadedManifest.Outputs),
+				}
+				if loadedManifest.Review.Required || loadedManifest.Review.Independent {
+					summary.Review = "required"
+				}
+				result.Project = &summary
+				issues = append(issues, planProjectConflictIssues(loaded, loadedManifest)...)
+			}
+		}
+	}
+
+	if opts.workflow && manifest != nil {
+		issues = append(issues, planProjectConflictIssues(loaded, *manifest)...)
+	}
 	for _, issue := range issues {
 		if issue.Severity == "" {
 			issue.Severity = "error"
@@ -249,19 +331,24 @@ func checkPlan(opts planCheckOptions) (planCheckResult, plan.Plan, *project.Mani
 	}
 	result.Issues = append(result.Issues, planBindingIssues(loaded, manifest, mounts, &result)...)
 	result.Sessions = summarizePlanSessions(loaded, graph)
-	outputCollection := "verify: bytes reads and validates bytes through a local mount; without a mount a reference output only records its server path"
+	outputCollection := "verify: bytes reads and validates bytes through a local mount; without a mount a reference output only records its server path; deliver: local writes verified bytes exclusively into the artifact directory"
 	if sdkTypeSupportsComputeFileRead() {
-		outputCollection = "verify: bytes reads and validates bytes through a local mount or the read-only Compute file channel supplied by the linked candidate SDK; without a channel a reference output only records its server path"
+		outputCollection = "verify: bytes reads and validates bytes through a local mount or the read-only Compute file channel supplied by the linked candidate SDK; without a channel a reference output only records its server path; deliver: local writes verified bytes exclusively into the artifact directory"
+	}
+	orchestrator := "compute plan"
+	if opts.workflow {
+		orchestrator = "workflow"
 	}
 	result.Capabilities = planCapabilities{
 		ComputeSessions:  "isolated by default; tasks with the same explicit session run one at a time in a shared session",
-		Batch:            "not orchestrated by compute plan; use batch run/collect separately",
+		Batch:            "not orchestrated by " + orchestrator + "; use batch run/collect separately",
 		OutputCollection: outputCollection,
 		NoLocalMount:     "server paths are used as-is; /pubdata is never probed as a local path",
 		DataPreview:      "field/label/type discovery is row-free by default; row preview requires an explicit opt-in",
 		Limits: []string{
-			"no loops, conditional expressions, templates, or automatic retries",
-			"dependency comes only from needs, never from task order or coincident paths",
+			"no loops, conditional expressions, templates, shell interpolation, or automatic retries",
+			"dependency comes only from explicit needs/depends or inputs.from, never from task order or coincident paths",
+			"CLI-managed output directories under the SAS root are created and verified inside the Compute job before the program body; fixed/external paths are never created or rewritten",
 			"CLI-managed outputs are isolated under the allocated run ID; fixed outputs are explicit references",
 			"remote files written by SAS are still governed by the program and Viya permissions",
 		},
@@ -328,6 +415,142 @@ func planProjectConflictIssues(loaded plan.Plan, manifest project.Manifest) []pl
 		}
 	}
 	return issues
+}
+
+func selectedTaskIDs(tasks []plan.Task) []string {
+	ids := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, task.ID)
+	}
+	return ids
+}
+
+// filterWorkflowTarget retains only the target step and its transitive
+// dependencies (including conditional and input-producer edges). The full
+// document was already validated, so this is a selection operation rather than
+// a second dependency inference.
+func filterWorkflowTarget(loaded plan.Plan, target string) (plan.Plan, *plan.Issue) {
+	byID := map[string]plan.Task{}
+	for _, task := range loaded.Tasks {
+		byID[task.ID] = task
+	}
+	if _, exists := byID[target]; !exists {
+		issue := plan.Issue{Severity: "error", Field: "target", Message: fmt.Sprintf("unknown workflow target %q", target)}
+		return loaded, &issue
+	}
+	selected := map[string]struct{}{}
+	var visit func(string)
+	visit = func(id string) {
+		if _, exists := selected[id]; exists {
+			return
+		}
+		task, exists := byID[id]
+		if !exists {
+			return
+		}
+		selected[id] = struct{}{}
+		for _, need := range task.Needs {
+			visit(need)
+		}
+	}
+	visit(target)
+	filtered := loaded
+	filtered.Tasks = nil
+	for _, task := range loaded.Tasks {
+		if _, ok := selected[task.ID]; ok {
+			filtered.Tasks = append(filtered.Tasks, task)
+		}
+	}
+	if len(loaded.Acceptance) > 0 {
+		filtered.Acceptance = nil
+		for _, ref := range loaded.Acceptance {
+			parts := strings.SplitN(ref, ".", 2)
+			if len(parts) == 2 {
+				if _, ok := selected[parts[0]]; ok {
+					filtered.Acceptance = append(filtered.Acceptance, ref)
+				}
+			}
+		}
+	}
+	return filtered, nil
+}
+
+func checkWorkflowInputs(result *planCheckResult, manifest *project.Manifest, mounts project.MountSet) []plan.Issue {
+	if result.Workflow == nil {
+		return nil
+	}
+	var issues []plan.Issue
+	for index := range result.Workflow.Inputs {
+		summary := &result.Workflow.Inputs[index]
+		cleaned, err := project.CleanRel(summary.Path)
+		if err != nil {
+			summary.Status = "unsupported"
+			summary.Error = err.Error()
+			issues = append(issues, plan.Issue{Severity: "error", Field: "inputs." + summary.Name, Message: err.Error()})
+			continue
+		}
+		if manifest == nil {
+			summary.Status = "unsupported"
+			summary.Error = "workflow input requires root so the server path is known"
+			issues = append(issues, plan.Issue{Severity: "error", Field: "inputs." + summary.Name, Message: summary.Error})
+			continue
+		}
+		location, resolveErr := manifest.Resolve(workflow.StorageName, cleaned, mounts)
+		if resolveErr != nil {
+			summary.Status = "unsupported"
+			summary.Error = resolveErr.Error()
+			issues = append(issues, plan.Issue{Severity: "error", Field: "inputs." + summary.Name, Message: resolveErr.Error()})
+			continue
+		}
+		summary.ServerPath = location.ServerPath
+		summary.LocalPath = location.LocalPath
+		summary.LocalMapped = location.LocalMapped
+		summary.LocalExists = location.LocalExists
+		if location.LocalError != "" {
+			summary.Status = "unreadable"
+			summary.Error = location.LocalError
+			issues = append(issues, plan.Issue{Severity: "error", Field: "inputs." + summary.Name, Message: location.LocalError})
+			continue
+		}
+		if !location.LocalMapped {
+			summary.Status = "unverified"
+			continue
+		}
+		if !location.LocalExists {
+			summary.Status = "missing"
+			summary.Error = fmt.Sprintf("declared input snapshot %s is missing at %s (%s)", summary.Name, location.ServerPath, location.LocalPath)
+			issues = append(issues, plan.Issue{Severity: "error", Field: "inputs." + summary.Name, Message: summary.Error})
+			continue
+		}
+		if err := checkReadableInput(location); err != nil {
+			summary.Status = "unreadable"
+			summary.Error = fmt.Sprintf("declared input snapshot %s is unreadable: %v", summary.Name, err)
+			issues = append(issues, plan.Issue{Severity: "error", Field: "inputs." + summary.Name, Message: summary.Error})
+			continue
+		}
+		summary.Status = "present"
+	}
+	return issues
+}
+
+func summarizeWorkflow(loaded plan.Plan, doc workflow.Document) *workflowSummary {
+	summary := &workflowSummary{Root: loaded.WorkflowRoot, Acceptance: append([]string(nil), loaded.Acceptance...)}
+	if doc.Study != nil {
+		summary.Study = &workflowStudySummary{
+			Protocol: doc.Study.Protocol, SAPVersion: doc.Study.SAPVersion,
+			TFLVersion: doc.Study.TFLVersion, DenominatorSource: doc.Study.DenominatorSource,
+		}
+	}
+	for _, input := range doc.Inputs {
+		item := workflowInputSummary{Name: input.Name, Path: input.Path, Snapshot: input.Snapshot, Format: input.Format}
+		if summary.Root != "" && input.Path != "" {
+			if cleaned, err := project.CleanRel(input.Path); err == nil {
+				item.ServerPath = path.Join(summary.Root, cleaned)
+			}
+		}
+		summary.Inputs = append(summary.Inputs, item)
+	}
+	return summary
 }
 
 func checkReadableInput(location project.Location) error {
@@ -505,6 +728,28 @@ func summarizePlanTasks(loaded plan.Plan, manifest *project.Manifest, mounts pro
 			QC:          effectivePlanQC(loaded, task, qcOverride, projectQC),
 			Program:     planProgramSummary{Source: "file"},
 		}
+		if loaded.Kind == plan.KindWorkflow {
+			summary.SuccessCondition = "job confirmed terminal and execution succeeded; configured SAS log gate passed; declared required outputs and handoffs satisfied"
+			boundTasks := map[string]struct{}{}
+			for _, condition := range task.Conditions {
+				description := condition.Task
+				if condition.On == plan.ConditionFailed {
+					description = condition.Task + ".Failed"
+				}
+				summary.Conditions = append(summary.Conditions, planConditionSummary{
+					Task: condition.Task, On: condition.On, Implicit: condition.Implicit, Description: description,
+				})
+				if _, exists := boundTasks[condition.Task]; !exists {
+					boundTasks[condition.Task] = struct{}{}
+					upper := strings.ToUpper(condition.Task)
+					summary.StatusBindings = append(summary.StatusBindings,
+						"VIYA_STEP_"+upper+"_EXECUTION",
+						"VIYA_STEP_"+upper+"_GATE",
+						"VIYA_STEP_"+upper+"_ARTIFACTS")
+				}
+			}
+			sort.Strings(summary.StatusBindings)
+		}
 		if summary.Session != "" {
 			summary.SessionMode = "shared"
 		} else {
@@ -667,7 +912,7 @@ func summarizePlanTasks(loaded plan.Plan, manifest *project.Manifest, mounts pro
 				role = plan.RoleDeliverable
 			}
 			allocation := plan.OutputAllocation(output)
-			outputSummary := planOutputSummary{Name: output.Name, Storage: output.Storage, Path: output.Path, Role: role, Verify: verify, Allocation: allocation, Status: "ready"}
+			outputSummary := planOutputSummary{Name: output.Name, Storage: output.Storage, Path: output.Path, Role: role, Verify: verify, Allocation: allocation, Deliver: strings.ToLower(strings.TrimSpace(output.Deliver)), Status: "ready"}
 			summary.Outputs = append(summary.Outputs, outputSummary)
 			index := len(summary.Outputs) - 1
 			if manifest == nil {
@@ -686,6 +931,15 @@ func summarizePlanTasks(loaded plan.Plan, manifest *project.Manifest, mounts pro
 			summary.Outputs[index].ServerPath = location.ServerPath
 			summary.Outputs[index].LocalPath = location.LocalPath
 			summary.Outputs[index].LocalMapped = location.LocalMapped
+			if allocation == plan.AllocationRun {
+				root := manifestStorageRoot(*manifest, output.Storage)
+				if _, ok := serverPathWithinRoot(posixDir(location.ServerPath), root); !ok {
+					summary.Outputs[index].Status = "unsupported"
+					summary.Outputs[index].Error = fmt.Sprintf("CLI-managed output directory %q is not inside storage root %q; refusing to prepare or write it", posixDir(location.ServerPath), root)
+					result.Issues = append(result.Issues, planIssue{Severity: "error", Task: task.ID, Field: fmt.Sprintf("outputs[%d].path", index), Message: summary.Outputs[index].Error})
+					continue
+				}
+			}
 			if location.LocalError != "" {
 				summary.Outputs[index].Status = "unsupported"
 				summary.Outputs[index].Error = location.LocalError
@@ -778,12 +1032,43 @@ func writePlanCheckText(w io.Writer, result planCheckResult) error {
 		_, err := fmt.Fprintf(w, "error: %s\n", result.Error)
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "compute plan %q: %s\n", result.Name, result.File); err != nil {
+	label := "compute plan"
+	if result.Kind == plan.KindWorkflow {
+		label = "workflow"
+	}
+	if _, err := fmt.Fprintf(w, "%s %q: %s\n", label, result.Name, result.File); err != nil {
 		return err
 	}
 	if result.Project != nil {
 		if _, err := fmt.Fprintf(w, "project: %s (%s)\n", result.Project.Name, result.Project.Path); err != nil {
 			return err
+		}
+	}
+	if result.Workflow != nil {
+		if result.Workflow.Root != "" {
+			if _, err := fmt.Fprintf(w, "root: %s\n", result.Workflow.Root); err != nil {
+				return err
+			}
+		}
+		if result.Workflow.Study != nil {
+			if _, err := fmt.Fprintf(w, "study: protocol=%s sap=%s tfl=%s denominator=%s\n", result.Workflow.Study.Protocol, result.Workflow.Study.SAPVersion, result.Workflow.Study.TFLVersion, result.Workflow.Study.DenominatorSource); err != nil {
+				return err
+			}
+		}
+		for _, input := range result.Workflow.Inputs {
+			if _, err := fmt.Fprintf(w, "input snapshot %s (%s): %s (snapshot %s, format %s)\n", input.Name, firstNonEmpty(input.Status, "unverified"), firstNonEmpty(input.ServerPath, input.Path), input.Snapshot, input.Format); err != nil {
+				return err
+			}
+		}
+		if len(result.Workflow.Acceptance) > 0 {
+			if _, err := fmt.Fprintf(w, "acceptance required: %s\n", strings.Join(result.Workflow.Acceptance, ", ")); err != nil {
+				return err
+			}
+		}
+		if result.Workflow.Target != "" {
+			if _, err := fmt.Fprintf(w, "selection target %s: %s\n", result.Workflow.Target, strings.Join(result.Workflow.Selected, ", ")); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := fmt.Fprintf(w, "graph order: %s\n", strings.Join(result.Graph.Order, " -> ")); err != nil {
@@ -802,13 +1087,31 @@ func writePlanCheckText(w io.Writer, result planCheckResult) error {
 		if _, err := fmt.Fprintf(w, "task %s [%s, qc %s] -> %s\n", task.ID, task.SessionMode, task.QC, program); err != nil {
 			return err
 		}
+		if len(task.Conditions) > 0 {
+			descriptions := make([]string, 0, len(task.Conditions))
+			for _, condition := range task.Conditions {
+				descriptions = append(descriptions, condition.Description)
+			}
+			if _, err := fmt.Fprintf(w, "  depends: %s\n", strings.Join(descriptions, " AND ")); err != nil {
+				return err
+			}
+		}
+		if task.SuccessCondition != "" {
+			if _, err := fmt.Fprintf(w, "  success: %s\n", task.SuccessCondition); err != nil {
+				return err
+			}
+		}
 		for _, input := range task.Inputs {
 			if _, err := fmt.Fprintf(w, "  input %s (%s): %s\n", input.Name, input.Status, firstNonEmpty(input.ServerPath, firstNonEmpty(input.From, input.Path))); err != nil {
 				return err
 			}
 		}
 		for _, output := range task.Outputs {
-			if _, err := fmt.Fprintf(w, "  output %s (%s, %s, %s): %s\n", output.Name, output.Role, output.Verify, output.Status, firstNonEmpty(output.ServerPath, output.Path)); err != nil {
+			delivery := ""
+			if output.Deliver != "" {
+				delivery = ", deliver " + output.Deliver
+			}
+			if _, err := fmt.Fprintf(w, "  output %s (%s, %s, %s%s): %s\n", output.Name, output.Role, output.Verify, output.Status, delivery, firstNonEmpty(output.ServerPath, output.Path)); err != nil {
 				return err
 			}
 		}
@@ -856,10 +1159,14 @@ func writePlanCheckText(w io.Writer, result planCheckResult) error {
 			return err
 		}
 	}
+	checkLabel := "plan"
+	if result.Kind == plan.KindWorkflow {
+		checkLabel = "workflow"
+	}
 	if result.OK {
-		_, err := fmt.Fprintln(w, "plan check passed")
+		_, err := fmt.Fprintln(w, checkLabel+" check passed")
 		return err
 	}
-	_, err := fmt.Fprintln(w, "plan check failed")
+	_, err := fmt.Fprintln(w, checkLabel+" check failed")
 	return err
 }

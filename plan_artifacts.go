@@ -22,6 +22,7 @@ type planArtifactManifest struct {
 	PlanSHA256    string             `json:"planSha256"`
 	ProjectPath   string             `json:"projectPath,omitempty"`
 	ProjectSHA256 string             `json:"projectSha256,omitempty"`
+	Workflow      *workflowSummary   `json:"workflow,omitempty"`
 	ContextID     string             `json:"contextId,omitempty"`
 	ContextName   string             `json:"contextName,omitempty"`
 	Status        string             `json:"status,omitempty"`
@@ -78,6 +79,9 @@ func writePlanArtifacts(dir string, loaded plan.Plan, manifest *project.Manifest
 		return "", state, fmt.Errorf("create artifact directory: %w", err)
 	}
 	planName := "plan"
+	if loaded.Kind == plan.KindWorkflow {
+		planName = "workflow"
+	}
 	ext := strings.ToLower(filepath.Ext(loaded.Path))
 	if ext != "" {
 		planName += ext
@@ -87,7 +91,7 @@ func writePlanArtifacts(dir string, loaded plan.Plan, manifest *project.Manifest
 	if err := writeFileExclusive(filepath.Join(dir, planName), loaded.Raw, 0o600); err != nil {
 		return "", state, fmt.Errorf("write %s: %w", planName, err)
 	}
-	if manifest != nil {
+	if manifest != nil && loaded.Kind != plan.KindWorkflow {
 		content := manifest.Content
 		if err := writeFileExclusive(filepath.Join(dir, "project"+artifactExtension(manifest.Path)), content, 0o600); err != nil {
 			return "", state, fmt.Errorf("write project copy: %w", err)
@@ -195,7 +199,7 @@ func rewritePlanResultArtifacts(dir string, loaded plan.Plan, manifest *project.
 func planArtifactManifestJSON(loaded plan.Plan, manifest *project.Manifest, result planRunResult, state planArtifactState) ([]byte, error) {
 	manifestOut := planArtifactManifest{
 		SchemaVersion: cliResultSchemaVersion,
-		Kind:          "compute-plan",
+		Kind:          loaded.Kind,
 		RunID:         result.RunID,
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		Name:          result.Name,
@@ -203,6 +207,7 @@ func planArtifactManifestJSON(loaded plan.Plan, manifest *project.Manifest, resu
 		PlanSHA256:    sha256HexBytes(loaded.Raw),
 		ProjectPath:   firstNonEmpty(result.Project, manifestPath(manifest)),
 		ProjectSHA256: state.projectSHA,
+		Workflow:      result.Workflow,
 		ContextID:     result.ContextID,
 		ContextName:   result.ContextName,
 		Status:        result.Status,

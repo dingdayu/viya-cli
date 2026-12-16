@@ -18,6 +18,8 @@ type planMockOptions struct {
 	ConditionCode func(task string) int
 	ProbeValue    func(task, key string) int
 	OnJob         func(task, code, session string)
+	LogOverride   func(task, code string) (string, bool)
+	StateTask     func(task string) string
 }
 
 type planMockState struct {
@@ -96,6 +98,12 @@ func newPlanMock(t *testing.T, opts planMockOptions) (*httptest.Server, *planMoc
 			state.mu.Lock()
 			code := state.jobCode[jobID]
 			state.mu.Unlock()
+			if opts.LogOverride != nil {
+				if text, ok := opts.LogOverride(task, code); ok {
+					_, _ = w.Write([]byte(text))
+					return
+				}
+			}
 			var logBuilder strings.Builder
 			logBuilder.WriteString("NOTE: synthetic task completed\n")
 			for _, line := range strings.Split(code, "\n") {
@@ -137,7 +145,13 @@ func newPlanMock(t *testing.T, opts planMockOptions) (*httptest.Server, *planMoc
 			if opts.ConditionCode != nil {
 				code = opts.ConditionCode(task)
 			}
-			_, _ = fmt.Fprintf(w, `{"id":%q,"state":"completed","jobConditionCode":%d}`, jobID, code)
+			state := "completed"
+			if opts.StateTask != nil {
+				if override := strings.TrimSpace(opts.StateTask(task)); override != "" {
+					state = override
+				}
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%q,"state":%q,"jobConditionCode":%d}`, jobID, state, code)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, path)
 			w.WriteHeader(http.StatusNotImplemented)

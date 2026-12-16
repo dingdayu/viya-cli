@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- Add the single-file `workflow check|run` command (`kind: sas-workflow`,
+  `version: 1`, `workflow.schema.json`) normalized into the shared Compute plan
+  scheduler without changing the preserved `compute-plan` schema/semantics. One
+  file can declare optional study metadata, input snapshots, SAS-side root,
+  steps, named outputs, acceptance requirements, and `deliver: local`; no
+  separate project/plan file is required. Supports AND-only `depends`
+  conditions (`step`, `step.Succeeded`, `step.Failed`), automatic
+  `inputs.from` producer edges, SAS-safe step IDs, controlled upstream status
+  bindings (`VIYA_STEP_<ID>_EXECUTION`/`_GATE`/`_ARTIFACTS` with stale resets),
+  distinct condition/input/unknown/execution failures, diagnostic branches that
+  never erase the original failure, isolated/shared sessions, `--target`
+  selection, and read-only workflow recovery. `workflow --help` stays concise;
+  official Job Flow distinction is documented centrally.
+- Fix Compute file identity to accept a full reported path or reported parent
+  directory plus one safe file name resolving exactly to the declared file;
+  wrong/unsafe identities are still rejected. Add go-viya protocol tests for
+  both deployment response shapes while preserving raw `Path`/`Name`.
+- Prepare and verify CLI-managed run-specific output directories in-job below
+  the declared storage root (SAS `DLCREATEDIR` + `FILEEXIST`/abort; Batch NAS
+  preamble detection) without touching fixed/external paths. Separate
+  `verify: bytes` from `deliver: local` exclusive artifact writes with delivery
+  path/status/source job/session IDs; verify-only stays `verified`. Recovery
+  re-reads original resources without resubmitting, saves only verified local
+  deliveries, and preserves original+observed hashes on change.
+- Update result schema (`workflowCheck`/`workflowRun`, delivery identity
+  fields), compute-plan/workflow schemas, examples (`workflow.yaml`), bilingual
+  READMEs, embedded Skill/references, `llms.txt`, and archive smoke checks.
+
 - Converge Batch logging: `batch run` with no log flags discovers Batch's
   naturally produced independent SAS log from verified job/file-set metadata
   (`logFile` or a unique `.log` member) and preserves it; ambiguous/missing logs

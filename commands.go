@@ -22,9 +22,9 @@ func newRootCommand(ioStreams cliIO) *cobra.Command {
 		SilenceErrors: true,
 		Long: `viya-cli runs SAS programs on SAS Viya for clinical statistical programming.
 
-It supports Compute execution, versioned compute-plan DAGs, project/NAS path
-resolution, deployed Studio flow requests, Batch ODS delivery, and approved
-Visual Analytics reports. Results separate execution, QC, evidence, and
+It supports Compute execution, single-file workflows, versioned compute-plan
+DAGs, project/NAS path resolution, deployed Studio flow requests, Batch ODS
+delivery, and approved Visual Analytics reports. Results separate execution, QC, evidence, and
 deliverables.
 
 Authentication comes from flags, environment variables, or a read-only official
@@ -42,6 +42,7 @@ selected profile, endpoint, context, and token expiry without changing anything.
 	cmd.AddCommand(newRunCommand(ioStreams))
 	cmd.AddCommand(newAuthCommand(ioStreams))
 	cmd.AddCommand(newComputeCommand(ioStreams))
+	cmd.AddCommand(newWorkflowCommand(ioStreams))
 	cmd.AddCommand(newCASCommand(ioStreams))
 	cmd.AddCommand(newDataCommand(ioStreams))
 	cmd.AddCommand(newFilesCommand(ioStreams))

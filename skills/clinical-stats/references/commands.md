@@ -10,7 +10,8 @@ evidence and deliverables where present, then `errorCode` and `phase` on failure
 | `auth status [--check]` | Read-only profile/endpoint/auth/expiry summary; `--check` uses `@currentUser` |
 | `compute contexts` | Read-only Compute context discovery |
 | `run --file/--code` | One synchronous Compute execution with diagnostics/QC, run record, and artifacts |
-| `compute plan check/run` | Versioned offline-checked Compute DAG |
+| `workflow check/run --file workflow.yaml` | Single-file `sas-workflow` version 1: offline preflight or full delivery; `--target` selects one step plus required upstream; `workflow --help` stays short |
+| `compute plan check/run` | Preserved versioned offline-checked Compute DAG (`needs` only) |
 | `project check` | Offline project manifest and storage mapping check |
 | `job submit` | Ad-hoc asynchronous Job Execution code |
 | `job execute --request-id` | Already deployed Job Execution request / Studio flow |
@@ -37,8 +38,8 @@ evidence and deliverables where present, then `errorCode` and `phase` on failure
 | 5 | Artifact or evidence failure |
 
 Main-path results carry `schemaVersion: 1` and are described by
-`result.schema.json` (run, compute plan check/run, Batch run/collect, Job Request
-execute, recover, project check). JSON mode emits one parseable object on
+`result.schema.json` (run, workflow check/run, compute plan check/run, Batch
+run/collect, Job Request execute, recover, project check). JSON mode emits one parseable object on
 expected preflight failures. `submissionStatus` is `not_submitted`,
 `submitting`, `submission_rejected`, `accepted`, `submission_unknown`, or
 `remote_terminated`; `recoveryStatus` is `query_succeeded`, `still_running`,
@@ -48,8 +49,8 @@ Subsequent errors do not overwrite an earlier execution/collection reason.
 
 ## Artifacts
 
-`run`, `compute plan run`, `batch run`, `batch collect`, `job execute`,
-`va create`, and `session evidence` accept `--artifact-dir`. Use a new or
+`run`, `workflow run`, `compute plan run`, `batch run`, `batch collect`,
+`job execute`, `va create`, and `session evidence` accept `--artifact-dir`. Use a new or
 empty directory. Manifest fields vary by action. `run` and `batch run` omit
 raw output from JSON unless requested with `--include-output`. `job log` can
 emit raw log content; avoid putting full logs into an Agent transcript.
@@ -62,12 +63,26 @@ emit raw log content; avoid putting full logs into an Agent transcript.
 - A same-origin asynchronous preview is pending with a job reference; it is not
   an accepted report.
 - Visual Analytics filters are not supported by the preview command.
-- Batch, Compute, and compute-plan recovery never resubmit a job.
+- Batch, Compute, workflow, and compute-plan recovery never resubmit a job or
+  dispatch an unrun workflow step.
 - `verify: reference` outputs are server references; they are not byte-verified
   deliverables. `allocation: fixed` is reference-only and cannot prove this run
   produced an existing file; downstream consumers require a verified handoff.
 - CLI-managed outputs use a per-run NAS directory; a local lock is not
-  cross-machine isolation.
+  cross-machine isolation. Needed directories below the declared storage root
+  are prepared/verified by the SAS job before program code; fixed paths are
+  never created or rewritten. `verify: bytes` is verification only unless
+  `deliver: local` is declared, which saves verified bytes exclusively into the
+  artifact directory and records delivery status/path/bytes/hash/source/job/
+  session IDs. Verify-only outputs stay `verified`, not downloaded.
+- Single-file workflows support only explicit `depends` conditions
+  (`step`, `step.Succeeded`, `step.Failed`, AND only) and automatic producer
+  edges from `inputs.from`; no OR, arbitrary expression, shell interpolation,
+  loop, template, directory scan, or automatic retry. Step IDs are SAS-safe
+  without dots/separators. Upstream status bindings are
+  `VIYA_STEP_<ID>_EXECUTION`/`_GATE`/`_ARTIFACTS` with controlled enum values;
+  reused sessions clear unbound values. A successful diagnostic branch does
+  not erase the original failure.
 - Formal Batch delivery requires a verified job/file-set association and a
   byte-verified independent SAS log; STDOUT/STDERR are not the log. `--rem-log-path`
   is the only public Batch-native log path option; absolute Pod paths need no

@@ -37,6 +37,12 @@
     },
     {
       "$ref": "#/$defs/projectCheck"
+    },
+    {
+      "$ref": "#/$defs/workflowCheck"
+    },
+    {
+      "$ref": "#/$defs/workflowRun"
     }
   ],
   "$defs": {
@@ -221,6 +227,15 @@
         },
         "hashCheck": {
           "type": "string"
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "deliveryStatus": {
+          "type": "string"
+        },
+        "deliveryPath": {
+          "type": "string"
         }
       }
     },
@@ -338,6 +353,24 @@
         },
         "recoveredPath": {
           "type": "string"
+        },
+        "deliver": {
+          "type": "string",
+          "enum": [
+            "local"
+          ]
+        },
+        "deliveryStatus": {
+          "type": "string"
+        },
+        "deliveryPath": {
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "sourceJobId": {
+          "type": "string"
         }
       }
     },
@@ -451,6 +484,12 @@
         },
         "recoveredPath": {
           "type": "string"
+        },
+        "blockedInputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -572,6 +611,9 @@
         },
         "issues": {
           "type": "array"
+        },
+        "workflow": {
+          "type": "object"
         }
       }
     },
@@ -636,6 +678,9 @@
         },
         "error": {
           "type": "string"
+        },
+        "workflow": {
+          "type": "object"
         }
       }
     },
@@ -1296,6 +1341,128 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "workflowCheck": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "kind",
+        "version",
+        "file",
+        "graph",
+        "sessions",
+        "tasks",
+        "capabilities"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "sas-workflow"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "graph": {
+          "type": "object",
+          "required": [
+            "order",
+            "levels",
+            "edges"
+          ]
+        },
+        "sessions": {
+          "type": "array"
+        },
+        "tasks": {
+          "type": "array"
+        },
+        "capabilities": {
+          "type": "object"
+        },
+        "issues": {
+          "type": "array"
+        },
+        "workflow": {
+          "type": "object"
+        }
+      }
+    },
+    "workflowRun": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ok",
+        "kind",
+        "qc",
+        "tasks",
+        "deliverables"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "sas-workflow"
+        },
+        "status": {
+          "type": "string"
+        },
+        "submissionStatus": {
+          "type": "string",
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "submission_rejected",
+            "accepted",
+            "submission_unknown",
+            "remote_terminated"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runRecord": {
+          "type": "string"
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/planTask"
+          }
+        },
+        "deliverables": {
+          "$ref": "#/$defs/deliverables"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "workflow": {
+          "type": "object"
         }
       }
     }

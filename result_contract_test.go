@@ -36,7 +36,7 @@ func loadResultSchema(t *testing.T) resultSchemaDoc {
 	if err := json.Unmarshal(content, &doc); err != nil {
 		t.Fatalf("parse result.schema.json: %v", err)
 	}
-	for _, def := range []string{"run", "computePlanRun", "computePlanCheck", "batchRun", "batchCollect", "jobExecute", "recover", "projectCheck"} {
+	for _, def := range []string{"run", "computePlanRun", "computePlanCheck", "workflowRun", "workflowCheck", "batchRun", "batchCollect", "jobExecute", "recover", "projectCheck"} {
 		if doc.Defs[def] == nil {
 			t.Fatalf("result.schema.json is missing $defs.%s", def)
 		}

@@ -86,16 +86,31 @@ mocks belong in this repository.
   file channel for no-mount declared-output verification/recovery) while keeping
   the committed `go-viya v1.1.0` pin and no local replace.
 
+- Single-file `sas-workflow` v1 command (`workflow check/run`, `--target`),
+  conditions/diagnostic branches, automatic `inputs.from` dependency, controlled
+  upstream status bindings with shared-session stale resets, acceptance scope,
+  local delivery, workflow recovery, and preserved `compute-plan` regression
+  coverage.
+- Compute file identity full-path vs parent-directory+name deployment support
+  with go-viya protocol tests; in-job CLI-managed directory preparation and
+  verification for Compute and Batch NAS outputs; verify-vs-`deliver: local`
+  separation and read-only recovery with dual hash observations.
+
 ## Remaining
 
-- Target-environment verification for the matrix in `README.md` (official cache
-  layout, Compute/Job Execution media types, real in-pod existence probe,
+- Target-environment verification for the matrix in `README.md` including the
+  authorized real-Viya single-file workflow acceptance (full delivery + targeted
+  QC rerun + deliberate denominator/artifact negative + local-interrupt
+  read-only recovery without resubmission), real Compute parent+name/full-path
+  file responses, real SAS `DLCREATEDIR`/`FILEEXIST` directory preparation and
+  permissions, `deliver: local` write/recovery, and regressions for official
+  cache layout, Compute/Job Execution media types, in-pod existence probe,
   Windows SMB vs Linux NFS same snapshot and cross-client run-ID isolation,
   Batch REST v1/v2 native `logFile`/`listFile`/`outputDir` placement,
   permissions/lockdown, default file-set log discovery, mapped Pod log
   collection, no-mount Compute file-channel behavior, `getGeneratedCode`,
   Visual Analytics operations and async PDF, OpenCode discovery, and
-  persisted-record recovery against retained remote IDs).
+  persisted-record recovery against retained remote IDs.
 - Real Batch and Compute mixed-storage handoff: upload program, read raw data
   from NAS, write TFL to NAS, keep the SAS log in the file set. The CLI supports
   discovering/collecting the independent SAS log from verified job/file-set

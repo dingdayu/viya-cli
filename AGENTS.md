@@ -10,13 +10,17 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
   the root build and install entry point working.
 - `auth.go`, `config.go`, `context.go`: credentials, profile selection, and
   Compute contexts. The official `sas-viya` profile cache is read-only.
-- `run.go`, `plan_command.go`, `plan_check.go`, `plan_run.go`, `session.go`:
-  Compute execution, the versioned compute-plan DAG and paths, and recovery.
-  `internal/plan` holds the pure DAG/schema logic; `internal/project` holds the
+- `run.go`, `workflow_command.go`, `plan_command.go`, `plan_check.go`,
+  `plan_run.go`, `plan_delivery.go`, `session.go`: Compute execution, the
+  single-file `workflow` command, the preserved versioned compute-plan DAG,
+  directory preparation, SDK Compute file identity/reads, verify-vs-local
+  delivery, and recovery. `internal/plan` holds the pure DAG/schema logic;
+  `internal/workflow` parses `sas-workflow` v1 and normalizes it into that
+  shared plan without a second scheduler; `internal/project` holds the
   machine-independent project manifest and storage mapping (including
-  segment-based client↔Pod path resolution). `compute plan` is distinct from
-  both Studio `.flw` and server-side Job Flow. Job Execution commands are
-  registered in `commands.go`.
+  segment-based client↔Pod path resolution). `workflow` and `compute plan` are
+  distinct from both Studio `.flw` and server-side Job Flow. Job Execution
+  commands are registered in `commands.go`.
 - `batch.go`, `batch_log.go`, `batch_nas.go`, `deliverables.go`, `studio.go`,
   `reports_va.go`, `project_command.go`: Batch file sets, default independent
   SAS log discovery, `--rem-log-path` v2 semantics, deliverables, Studio export,
@@ -37,11 +41,13 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
   CSV/XLSX discovery and resolved path-conflict checks (server/local aliases,
   writers, prefixes).
 - Root `*_test.go` files: local HTTP contracts and binary tests. `examples/`
-  contains synthetic inputs (`project.yaml`, `plan.yaml`, `plan-reference.yaml`,
-  `raw/`, `expected/`, `sas/`); `skills.go` embeds `skills/clinical-stats/`.
-  `synthetic_examples_test.go`, `clinical_delivery_test.go`, and
-  `result_contract_test.go` cover the synthetic drill, delivery gates, run
-  records/recovery, and actual-output schema validation.
+  contains synthetic inputs (`project.yaml`, `workflow.yaml`, `plan.yaml`,
+  `plan-reference.yaml`, `raw/`, `expected/`, `sas/`); `skills.go` embeds
+  `skills/clinical-stats/`. `synthetic_examples_test.go`,
+  `clinical_delivery_test.go`, `workflow_test.go`,
+  `plan_delivery_test.go`, and `result_contract_test.go` cover the synthetic
+  drill, delivery gates, workflow conditions/status bindings/local delivery,
+  run records/recovery, and actual-output schema validation.
 
 ## Build and verify
 

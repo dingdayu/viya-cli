@@ -92,29 +92,34 @@ type runRecordIDs struct {
 }
 
 type runRecordOutput struct {
-	TaskID         string `json:"taskId,omitempty"`
-	Name           string `json:"name"`
-	Storage        string `json:"storage,omitempty"`
-	StorageRoot    string `json:"storageRoot,omitempty"`
-	DeclaredPath   string `json:"declaredPath,omitempty"`
-	Path           string `json:"path,omitempty"`
-	ServerPath     string `json:"serverPath,omitempty"`
-	LocalPath      string `json:"localPath,omitempty"`
-	LocalMapped    bool   `json:"localMapped,omitempty"`
-	Role           string `json:"role,omitempty"`
-	Verify         string `json:"verify,omitempty"`
-	Allocation     string `json:"allocation,omitempty"`
-	Status         string `json:"status,omitempty"`
-	Source         string `json:"source,omitempty"`
-	Verification   string `json:"verification,omitempty"`
-	Bytes          int64  `json:"bytes,omitempty"`
-	SHA256         string `json:"sha256,omitempty"`
-	Error          string `json:"error,omitempty"`
-	HandoffReady   bool   `json:"handoffReady,omitempty"`
-	ObservedSHA256 string `json:"observedSha256,omitempty"`
-	OriginalSHA256 string `json:"originalSha256,omitempty"`
-	HashCheck      string `json:"hashCheck,omitempty"`
-	RecoveredPath  string `json:"recoveredPath,omitempty"`
+	TaskID          string `json:"taskId,omitempty"`
+	Name            string `json:"name"`
+	Storage         string `json:"storage,omitempty"`
+	StorageRoot     string `json:"storageRoot,omitempty"`
+	DeclaredPath    string `json:"declaredPath,omitempty"`
+	Path            string `json:"path,omitempty"`
+	ServerPath      string `json:"serverPath,omitempty"`
+	LocalPath       string `json:"localPath,omitempty"`
+	LocalMapped     bool   `json:"localMapped,omitempty"`
+	Role            string `json:"role,omitempty"`
+	Verify          string `json:"verify,omitempty"`
+	Allocation      string `json:"allocation,omitempty"`
+	Deliver         string `json:"deliver,omitempty"`
+	Status          string `json:"status,omitempty"`
+	Source          string `json:"source,omitempty"`
+	Verification    string `json:"verification,omitempty"`
+	DeliveryStatus  string `json:"deliveryStatus,omitempty"`
+	DeliveryPath    string `json:"deliveryPath,omitempty"`
+	SourceSessionID string `json:"sourceSessionId,omitempty"`
+	SourceJobID     string `json:"sourceJobId,omitempty"`
+	Bytes           int64  `json:"bytes,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	Error           string `json:"error,omitempty"`
+	HandoffReady    bool   `json:"handoffReady,omitempty"`
+	ObservedSHA256  string `json:"observedSha256,omitempty"`
+	OriginalSHA256  string `json:"originalSha256,omitempty"`
+	HashCheck       string `json:"hashCheck,omitempty"`
+	RecoveredPath   string `json:"recoveredPath,omitempty"`
 }
 
 type runRecordTask struct {
@@ -340,7 +345,7 @@ func loadRunRecord(path string) (runRecord, string, error) {
 		return record, recordPath, fmt.Errorf("run record %s is missing its operation kind or backend", recordPath)
 	}
 	expectedBackend := map[string]string{
-		"run": "compute", "compute-plan": "compute",
+		"run": "compute", "compute-plan": "compute", "sas-workflow": "compute",
 		"batch-run": "batch", "batch-collect": "batch",
 		"job-execute": "job-execution",
 	}[record.Kind]

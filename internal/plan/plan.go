@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	Kind    = "compute-plan"
-	Version = 1
+	Kind         = "compute-plan"
+	KindWorkflow = "sas-workflow"
+	Version      = 1
 )
 
 // Plan is one versioned Compute DAG. Paths on disk are local to the machine
@@ -33,6 +34,13 @@ type Plan struct {
 	Defaults    Defaults `json:"defaults,omitempty" yaml:"defaults,omitempty"`
 	Tasks       []Task   `json:"tasks" yaml:"tasks"`
 
+	// Workflow-only normalized metadata. The compute-plan parser never sets
+	// these fields, so old compute-plan semantics do not acquire workflow
+	// inference or conditional dependencies.
+	WorkflowRoot   string   `json:"-" yaml:"-"`
+	WorkflowInputs []Input  `json:"-" yaml:"-"`
+	Acceptance     []string `json:"-" yaml:"-"`
+
 	Path string `json:"-" yaml:"-"`
 	Dir  string `json:"-" yaml:"-"`
 	Raw  []byte `json:"-" yaml:"-"`
@@ -42,6 +50,19 @@ type Defaults struct {
 	QC      string `json:"qc,omitempty" yaml:"qc,omitempty"`
 	Session string `json:"session,omitempty" yaml:"session,omitempty"`
 }
+
+// Condition is one normalized workflow dependency condition. On is either
+// "succeeded" (default bare dependency) or "failed" (diagnostic branch).
+type Condition struct {
+	Task     string `json:"task" yaml:"task"`
+	On       string `json:"on" yaml:"on"`
+	Implicit bool   `json:"implicit,omitempty" yaml:"implicit,omitempty"`
+}
+
+const (
+	ConditionSucceeded = "succeeded"
+	ConditionFailed    = "failed"
+)
 
 // Task is one DAG node. ID is the stable node identity; Needs names other IDs
 // only. Array order never implies a dependency.
@@ -58,6 +79,9 @@ type Task struct {
 	// group run one at a time and must be ordered by Needs. An empty value
 	// means an isolated session for this task.
 	Session string `json:"session,omitempty" yaml:"session,omitempty"`
+	// Conditions carries normalized workflow dependency conditions. The old
+	// compute-plan parser leaves it empty and never infers conditions.
+	Conditions []Condition `json:"conditions,omitempty" yaml:"-"`
 }
 
 // Program has exactly one source: a local SAS file submitted as-is, or an
@@ -97,6 +121,9 @@ type Output struct {
 	// does not rewrite the path and records it as a reference, not as proof
 	// that this run produced the file.
 	Allocation string `json:"allocation,omitempty" yaml:"allocation,omitempty"`
+	// Deliver is empty (verify only) or "local" (also write verified bytes
+	// exclusively into the artifact directory as a local delivery package).
+	Deliver string `json:"deliver,omitempty" yaml:"deliver,omitempty"`
 }
 
 const (
@@ -112,6 +139,10 @@ const (
 const (
 	AllocationRun   = "run"
 	AllocationFixed = "fixed"
+)
+
+const (
+	DeliverLocal = "local"
 )
 
 // OutputAllocation returns the effective path-allocation mode for an output.
@@ -187,8 +218,8 @@ func Validate(plan Plan) []Issue {
 		issues = append(issues, Issue{Severity: severity, Task: task, Field: field, Message: fmt.Sprintf(format, args...)})
 	}
 
-	if plan.Kind != Kind {
-		add("error", "", "kind", "kind must be %q", Kind)
+	if plan.Kind != Kind && plan.Kind != KindWorkflow {
+		add("error", "", "kind", "kind must be %q or %q", Kind, KindWorkflow)
 	}
 	if plan.Version != Version {
 		add("error", "", "version", "unsupported compute-plan version %d; this CLI supports version %d", plan.Version, Version)
@@ -295,6 +326,18 @@ func Validate(plan Plan) []Issue {
 				default:
 					add("error", label, field+".allocation", "allocation must be %q or %q", AllocationRun, AllocationFixed)
 				}
+				switch strings.ToLower(strings.TrimSpace(output.Deliver)) {
+				case "":
+				case DeliverLocal:
+					if OutputVerify(output) != VerifyBytes {
+						add("error", label, field+".deliver", "deliver: local requires verify: bytes")
+					}
+					if OutputAllocation(output) == AllocationFixed {
+						add("error", label, field+".deliver", "deliver: local requires allocation: run; fixed paths cannot prove this run produced the file")
+					}
+				default:
+					add("error", label, field+".deliver", "deliver must be %q or empty", DeliverLocal)
+				}
 			}
 		}
 	}
@@ -322,6 +365,62 @@ func Validate(plan Plan) []Issue {
 			seenNeeds[need] = struct{}{}
 			if _, exists := tasks[need]; !exists {
 				add("error", task.ID, "needs", "unknown need %q", need)
+			}
+		}
+		if len(task.Conditions) > 0 {
+			seenConditions := map[string]struct{}{}
+			for index, condition := range task.Conditions {
+				field := fmt.Sprintf("conditions[%d]", index)
+				if condition.Task == "" || condition.Task == task.ID {
+					add("error", task.ID, field, "condition task must name another task")
+					continue
+				}
+				if _, exists := tasks[condition.Task]; !exists {
+					add("error", task.ID, field, "unknown condition task %q", condition.Task)
+					continue
+				}
+				if condition.On != ConditionSucceeded && condition.On != ConditionFailed {
+					add("error", task.ID, field+".on", "condition must be succeeded or failed")
+				}
+				if _, exists := seenNeeds[condition.Task]; !exists {
+					add("error", task.ID, field, "condition task %q must also be present in needs", condition.Task)
+				}
+				key := condition.Task + "\x00" + condition.On
+				if _, exists := seenConditions[key]; exists {
+					add("error", task.ID, field, "duplicate condition %s.%s", condition.Task, condition.On)
+				}
+				seenConditions[key] = struct{}{}
+			}
+		}
+	}
+	if len(plan.Acceptance) > 0 {
+		seenAcceptance := map[string]struct{}{}
+		for index, ref := range plan.Acceptance {
+			field := fmt.Sprintf("acceptance.required[%d]", index)
+			if _, exists := seenAcceptance[ref]; exists {
+				add("error", "", field, "duplicate acceptance reference %q", ref)
+				continue
+			}
+			seenAcceptance[ref] = struct{}{}
+			parts := strings.SplitN(ref, ".", 2)
+			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+				add("error", "", field, "acceptance reference %q must be task.output", ref)
+				continue
+			}
+			producer, exists := tasks[parts[0]]
+			if !exists {
+				add("error", "", field, "unknown task %q", parts[0])
+				continue
+			}
+			found := false
+			for _, output := range producer.Outputs {
+				if output.Name == parts[1] {
+					found = true
+					break
+				}
+			}
+			if !found {
+				add("error", "", field, "task %q has no output %q", parts[0], parts[1])
 			}
 		}
 	}

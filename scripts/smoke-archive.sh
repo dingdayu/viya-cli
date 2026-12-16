@@ -23,8 +23,16 @@ test -x ./viya-cli
   '.version == $version and .commit == $commit and .platform == "linux/amd64" and
    (.buildDate | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*Z$"))'
 
-jq -e '.["$defs"].run and .["$defs"].computePlanRun and .["$defs"].batchRun and .["$defs"].batchCollect and .["$defs"].jobExecute and .["$defs"].recover and .["$defs"].projectCheck' "$root/result.schema.json" >/dev/null
+jq -e '.["$defs"].run and .["$defs"].workflowRun and .["$defs"].workflowCheck and .["$defs"].computePlanRun and .["$defs"].batchRun and .["$defs"].batchCollect and .["$defs"].jobExecute and .["$defs"].recover and .["$defs"].projectCheck' "$root/result.schema.json" >/dev/null
 ./viya-cli compute plan check --file "$root/examples/plan-reference.yaml" -o json | jq -e '.ok and (.schemaVersion == 1)'
+./viya-cli workflow check --file "$root/examples/workflow.yaml" --mount root="$root/examples" -o json | jq -e '.ok and (.kind == "sas-workflow") and (.schemaVersion == 1)'
+./viya-cli workflow --help > workflow-help.txt
+grep -F "workflow check" workflow-help.txt >/dev/null
+grep -F "workflow run" workflow-help.txt >/dev/null
+if grep -E "Job Flow|Studio Flow|Argo" workflow-help.txt >/dev/null; then
+  echo 'workflow --help must not mention official orchestrators' >&2
+  exit 1
+fi
 ./viya-cli project check --file "$root/examples/project.yaml" -o json | jq -e '.ok and (.raw[0].discovery.status == "uncheckable")'
 ./viya-cli recover --help | grep -F "collect existing Compute"
 ./viya-cli batch collect --help | grep -F "download-only"

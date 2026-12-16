@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dingdayu/go-viya"
+	"github.com/dingdayu/viya-cli/internal/plan"
 	"github.com/dingdayu/viya-cli/internal/project"
 	"github.com/spf13/cobra"
 )
@@ -643,6 +644,21 @@ func verifyBatchJobSource(ctx context.Context, client *viya.Client, fileSetID, j
 	return source, nil
 }
 
+func batchCollectedLogText(entry *deliverableFile, artifactDir string) string {
+	if entry == nil || strings.TrimSpace(entry.Path) == "" || strings.TrimSpace(artifactDir) == "" {
+		return ""
+	}
+	target, err := resolveWithinRoot(artifactDir, filepath.FromSlash(entry.Path))
+	if err != nil {
+		return ""
+	}
+	content, err := readLocalOutputBytes(target, maxBatchDeliverableBytes)
+	if err != nil {
+		return ""
+	}
+	return string(content)
+}
+
 // collectBatchLog downloads the independent SAS log from the file set (not
 // STDOUT/STDERR) into log.txt and records its hash and evidence status.
 func collectBatchLog(ctx context.Context, client *viya.Client, fileSetID, jobID, logFile, artifactDir string) (evidencePart, *deliverableFile) {
@@ -945,9 +961,29 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 			Error: err.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
 		})
 	}
+	batchPrepOutputs := map[string]planResolvedOutput{}
+	for _, output := range nasOutputs {
+		batchPrepOutputs[output.Name] = planResolvedOutput{
+			TaskID: "batch", Name: output.Name, Storage: output.Storage,
+			StorageRoot: output.StorageRoot, ServerPath: output.ServerPath,
+			Allocation: plan.AllocationRun,
+		}
+	}
+	dirPrepCode, dirPrepErr := buildRunDirectoryPrepareSAS("batch", batchPrepOutputs)
+	if dirPrepErr != nil {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{
+			SchemaVersion: cliResultSchemaVersion, RunID: runID, Deliverables: newDeliverableBundle(),
+			Error: dirPrepErr.Error(), ErrorCode: "preflight.failed", Phase: "preflight",
+		})
+	}
 	sasCode := rawCode
-	if preamble != "" {
+	switch {
+	case preamble != "" && dirPrepCode != "":
+		sasCode = preamble + "\n" + dirPrepCode + "\n" + rawCode
+	case preamble != "":
 		sasCode = preamble + "\n" + rawCode
+	case dirPrepCode != "":
+		sasCode = dirPrepCode + "\n" + rawCode
 	}
 	programSource.SubmittedCodeSHA256 = sha256Hex(sasCode)
 	formal := len(runOpts.expectFiles) > 0 || len(nasOutputs) > 0
@@ -1432,6 +1468,12 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	}
 	result.LogDiscovery = &discovery
 	cancelDeliverables()
+	if prepPath, prepFailed := directoryPrepareFailure(batchCollectedLogText(result.Log, runOpts.artifactDir)); prepFailed {
+		result.OK = false
+		result.ErrorCode = "batch.directory_prepare_failed"
+		result.Phase = "prepare"
+		result.Error = fmt.Sprintf("CLI-managed Batch output directory preparation failed on the target pod for %s; the SAS program may not have run normally", prepPath)
+	}
 	if result.Deliverables.Expected > 0 && !result.Deliverables.complete() {
 		setFailure("deliverables.incomplete", "collect", fmt.Sprintf("expected SAS files were not all collected: %d of %d", result.Deliverables.Collected, result.Deliverables.Expected))
 	}

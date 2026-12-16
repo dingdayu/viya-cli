@@ -6,10 +6,62 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func requestedComputeFilePath(r *http.Request) string {
+	segment := strings.TrimPrefix(r.URL.Path, "/compute/sessions/")
+	if index := strings.Index(segment, "/files/"); index >= 0 {
+		segment = segment[index+len("/files/"):]
+	}
+	segment = strings.TrimSuffix(segment, "/content")
+	decoded := strings.ReplaceAll(segment, "~fs~", "/")
+	if decoded == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(decoded, "/") {
+		decoded = "/" + decoded
+	}
+	return path.Clean(decoded)
+}
+
+func TestValidateComputeFileIdentitySupportsFullPathAndParentName(t *testing.T) {
+	requested := "/pubdata/demo/out/run-1/table.pdf"
+	for _, tc := range []struct {
+		name string
+		path string
+		file string
+		ok   bool
+	}{
+		{"full path", requested, "table.pdf", true},
+		{"full path without name", requested, "", true},
+		{"parent and name", "/pubdata/demo/out/run-1", "table.pdf", true},
+		{"wrong parent", "/pubdata/demo/out/other", "table.pdf", false},
+		{"wrong name", "/pubdata/demo/out/run-1", "other.pdf", false},
+		{"name traversal", "/pubdata/demo/out/run-1", "../table.pdf", false},
+		{"name separator", "/pubdata/demo/out/run-1", "sub/table.pdf", false},
+		{"name backslash", "/pubdata/demo/out/run-1", `sub\table.pdf`, false},
+		{"relative path", "demo/out/run-1", "table.pdf", false},
+		{"dot path", "/pubdata/demo/../demo/out/run-1", "table.pdf", false},
+		{"empty path", "", "table.pdf", false},
+		{"unsafe path", "/pubdata/demo/\x00/run-1", "table.pdf", false},
+		{"full path wrong name", requested, "other.pdf", false},
+	} {
+		err := validateComputeFileIdentity(requested, tc.path, tc.file)
+		if tc.ok && err != nil {
+			t.Fatalf("%s: unexpected error %v", tc.name, err)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("%s: error = nil, want rejection", tc.name)
+		}
+	}
+	if err := validateComputeFileIdentity("/table.pdf", "/", "table.pdf"); err != nil {
+		t.Fatalf("root parent: unexpected error %v", err)
+	}
+}
 
 func TestComputeFileReadChannelVerifiesPlanOutputWithoutMount(t *testing.T) {
 	if !sdkTypeSupportsComputeFileRead() {
@@ -41,9 +93,10 @@ func TestComputeFileReadChannelVerifiesPlanOutputWithoutMount(t *testing.T) {
 			_, _ = w.Write(pdf)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/compute/sessions/session-1/files/"):
 			w.Header().Set("Content-Type", "application/vnd.sas.compute.file.properties+json")
-			// Leave path empty so the contract test is independent of path
-			// escaping; scope/clean-path checks still run client-side.
-			_, _ = fmt.Fprintf(w, `{"version":1,"isDirectory":false,"readOnly":true,"name":"table.pdf","path":"","size":%d}`, len(pdf))
+			requested := requestedComputeFilePath(r)
+			// Real deployments report the parent directory in path and the
+			// single file name in name even with expandPath=true.
+			_, _ = fmt.Fprintf(w, `{"version":1,"isDirectory":false,"readOnly":true,"name":%q,"path":%q,"size":%d}`, path.Base(requested), path.Dir(requested), len(pdf))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/compute/sessions/"):
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -104,7 +157,8 @@ func TestRecoverPlanOutputUsesComputeFileChannelWithoutMount(t *testing.T) {
 			_, _ = w.Write(pdf)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/compute/sessions/session-1/files/"):
 			w.Header().Set("Content-Type", "application/vnd.sas.compute.file.properties+json")
-			_, _ = fmt.Fprintf(w, `{"version":1,"isDirectory":false,"readOnly":true,"name":"table.pdf","path":"","size":%d}`, len(pdf))
+			requested := requestedComputeFilePath(r)
+			_, _ = fmt.Fprintf(w, `{"version":1,"isDirectory":false,"readOnly":true,"name":%q,"path":%q,"size":%d}`, path.Base(requested), path.Dir(requested), len(pdf))
 		default:
 			t.Fatalf("unexpected request %s %s (recovery must be read-only)", r.Method, r.URL.Path)
 		}
@@ -125,7 +179,7 @@ func TestRecoverPlanOutputUsesComputeFileChannelWithoutMount(t *testing.T) {
 			TaskID: "table", Name: "table", Storage: "shared", StorageRoot: "/pubdata/demo",
 			DeclaredPath: "out/table.pdf", Path: "out/run-1/table.pdf",
 			ServerPath: "/pubdata/demo/out/run-1/table.pdf",
-			Role:       "deliverable", Verify: "bytes", Allocation: "run",
+			Role:       "deliverable", Verify: "bytes", Allocation: "run", Deliver: "local",
 			Status: planDeliverableVerified, SHA256: sha256HexBytes(pdf),
 		}},
 	}
@@ -149,8 +203,36 @@ func TestRecoverPlanOutputUsesComputeFileChannelWithoutMount(t *testing.T) {
 		output.SHA256 != sha256HexBytes(pdf) || output.RecoveredPath == "" {
 		t.Fatalf("output = %#v", output)
 	}
+	if output.DeliveryStatus != "saved" || output.DeliveryPath != output.RecoveredPath {
+		t.Fatalf("output delivery = %#v", output)
+	}
 	content, err := os.ReadFile(filepath.Join(recoveryDir, filepath.FromSlash(output.RecoveredPath)))
 	if err != nil || string(content) != string(pdf) {
 		t.Fatalf("recovered output = %q err=%v", content, err)
+	}
+
+	// Verify-only recovery reads the original resource and checks the hash but
+	// must not save a local delivery package or call it downloaded.
+	record.Outputs[0].Deliver = ""
+	record.Outputs[0].DeliveryPath = ""
+	recordPath = filepath.Join(t.TempDir(), "run-record.json")
+	writeRunRecordFile(t, recordPath, record)
+	verifyDir := filepath.Join(t.TempDir(), "recovery-verify")
+	stdout, _, err = executeCLI("recover", "--run-record", recordPath, "--artifact-dir", verifyDir,
+		"--base-url", server.URL, "--access-token", "t", "-o", "json")
+	if err != nil {
+		t.Fatalf("verify-only recover error = %v; stdout=%s", err, stdout)
+	}
+	var verifyResult recoverResult
+	if err := json.Unmarshal([]byte(stdout), &verifyResult); err != nil {
+		t.Fatal(err)
+	}
+	verifyOutput := verifyResult.Tasks[0].Outputs[0]
+	if verifyOutput.Status != planDeliverableVerified || verifyOutput.DeliveryStatus != "" ||
+		verifyOutput.RecoveredPath != "" || verifyOutput.DeliveryPath != "" {
+		t.Fatalf("verify-only recovered output = %#v", verifyOutput)
+	}
+	if _, statErr := os.Stat(filepath.Join(verifyDir, "outputs")); !os.IsNotExist(statErr) {
+		t.Fatalf("verify-only recovery wrote outputs directory: %v", statErr)
 	}
 }

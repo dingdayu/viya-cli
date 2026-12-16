@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dingdayu/viya-cli/main/workflow.schema.json",
+  "title": "viya-cli single-file SAS workflow",
+  "description": "Version 1 single-file SAS workflow. Steps have SAS-safe IDs; dependencies come only from depends conditions and inputs.from producer references. No directory scanning, loops, arbitrary expressions, templates, or automatic retries.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "version",
+    "name",
+    "steps"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "sas-workflow"
+    },
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "study": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "type": "string"
+        },
+        "sapVersion": {
+          "type": "string"
+        },
+        "tflVersion": {
+          "type": "string"
+        },
+        "denominatorSource": {
+          "type": "string"
+        }
+      }
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "Optional clean absolute SAS-side root. Relative input/output/sasPath paths resolve under this root. Client mount mappings remain machine-local CLI configuration."
+    },
+    "maxParallel": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[^\\s]+$"
+          },
+          "description": "Required named outputs as step.output references for overall delivery acceptance."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "qc": {
+      "type": "string",
+      "enum": [
+        "off",
+        "errors",
+        "warnings",
+        "strict"
+      ]
+    },
+    "program": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "file"
+              ]
+            },
+            {
+              "required": [
+                "sasPath"
+              ]
+            }
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sasPath": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "stepInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "required": [
+            "path"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[^\\s]+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "stepOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "deliverable",
+            "intermediate"
+          ]
+        },
+        "verify": {
+          "type": "string",
+          "enum": [
+            "bytes",
+            "reference"
+          ]
+        },
+        "allocation": {
+          "type": "string",
+          "enum": [
+            "run",
+            "fixed"
+          ]
+        },
+        "deliver": {
+          "type": "string",
+          "enum": [
+            "local"
+          ]
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "program"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "SAS-safe step ID (no dots or separators)."
+        },
+        "name": {
+          "type": "string"
+        },
+        "program": {
+          "$ref": "#/$defs/program"
+        },
+        "depends": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.(Succeeded|Failed))?$"
+          },
+          "description": "AND conditions: step (succeeded), step.Succeeded, or step.Failed. No OR or arbitrary expressions."
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stepInput"
+          }
+        },
+        "variables": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stepOutput"
+          }
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

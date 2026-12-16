@@ -21,6 +21,55 @@ type computeFileReadResult struct {
 	ETag          string
 }
 
+// validateComputeFileIdentity verifies that Compute file properties describe
+// the requested file. Real deployments return either the complete file path in
+// path or the parent directory in path plus the single file name in name
+// (expandPath does not change that shape). Both representations are accepted
+// only when they resolve exactly to the declared absolute file path; an empty
+// or unsafe path/name, a different parent, or a different file name is rejected.
+func validateComputeFileIdentity(requested, reportedPath, reportedName string) error {
+	rawPath := strings.TrimSpace(reportedPath)
+	if rawPath == "" {
+		return fmt.Errorf("Compute file properties did not report a path or parent directory for requested path %q; refusing to treat an unidentified file as the declared output", requested)
+	}
+	if strings.ContainsAny(rawPath, "\x00\r\n\\") {
+		return fmt.Errorf("Compute file properties reported unsafe path %q for requested path %q", reportedPath, requested)
+	}
+	if !strings.HasPrefix(rawPath, "/") {
+		return fmt.Errorf("Compute file properties reported non-absolute path %q for requested path %q", reportedPath, requested)
+	}
+	for _, segment := range strings.Split(rawPath, "/") {
+		if segment == "." || segment == ".." {
+			return fmt.Errorf("Compute file properties reported path %q with dot segments for requested path %q", reportedPath, requested)
+		}
+	}
+	reportedCleaned := path.Clean(rawPath)
+	name := reportedName
+	if strings.TrimSpace(name) == "" {
+		name = ""
+	}
+	if name != "" {
+		if name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00\r\n") || path.Base(name) != name {
+			return fmt.Errorf("Compute file properties reported unsafe name %q for requested path %q", reportedName, requested)
+		}
+	}
+	switch {
+	case reportedCleaned == requested:
+		if name != "" && name != path.Base(requested) {
+			return fmt.Errorf("Compute file properties reported name %q for full path %q; refusing to treat a different file as the declared output", reportedName, requested)
+		}
+		return nil
+	case name != "":
+		joined := path.Join(reportedCleaned, name)
+		if joined == requested {
+			return nil
+		}
+		return fmt.Errorf("Compute file properties reported parent %q and name %q (resolved path %q) for requested path %q; refusing to treat a different file as the declared output", reportedPath, reportedName, joined, requested)
+	default:
+		return fmt.Errorf("Compute file properties reported path %q for requested path %q; refusing to treat a different file as the declared output", reportedPath, requested)
+	}
+}
+
 // readComputeFileViaSession reads a declared file through the documented
 // Compute session file API in the same authorized environment. The caller must
 // already have a session ID that is allowed to read the path. Scope, size,
@@ -64,11 +113,8 @@ func readComputeFileViaSession(ctx context.Context, client *viya.Client, session
 	if info.Size > maxBytes {
 		return result, fmt.Errorf("declared file %s size %d exceeds the %d byte local limit", cleaned, info.Size, maxBytes)
 	}
-	if info.Path != "" {
-		reported := path.Clean(strings.ReplaceAll(strings.TrimSpace(info.Path), `\`, "/"))
-		if reported != cleaned {
-			return result, fmt.Errorf("Compute file properties reported path %q for requested path %q; refusing to treat a different file as the declared output", info.Path, cleaned)
-		}
+	if err := validateComputeFileIdentity(cleaned, info.Path, info.Name); err != nil {
+		return result, err
 	}
 
 	content, contentErr := sdkGetComputeFileContentBounded(ctx, client, sessionID, cleaned, maxBytes)

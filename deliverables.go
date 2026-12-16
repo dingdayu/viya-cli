@@ -32,21 +32,24 @@ const (
 // distinct from SAS execution: a completed job with a missing TLF is not a
 // deliverable success.
 type deliverableFile struct {
-	Name           string `json:"name"`
-	Status         string `json:"status"`
-	Required       bool   `json:"required"`
-	Path           string `json:"path,omitempty"`
-	ServerPath     string `json:"serverPath,omitempty"`
-	LocalPath      string `json:"localPath,omitempty"`
-	Size           int    `json:"size,omitempty"`
-	SHA256         string `json:"sha256,omitempty"`
-	SourceJob      string `json:"sourceJob,omitempty"`
-	Source         string `json:"source,omitempty"`
-	Verification   string `json:"verification,omitempty"`
-	OriginalSHA256 string `json:"originalSha256,omitempty"`
-	ObservedSHA256 string `json:"observedSha256,omitempty"`
-	HashCheck      string `json:"hashCheck,omitempty"`
-	Error          string `json:"error,omitempty"`
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	Required        bool   `json:"required"`
+	Path            string `json:"path,omitempty"`
+	ServerPath      string `json:"serverPath,omitempty"`
+	LocalPath       string `json:"localPath,omitempty"`
+	Size            int    `json:"size,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	SourceJob       string `json:"sourceJob,omitempty"`
+	SourceSessionID string `json:"sourceSessionId,omitempty"`
+	Source          string `json:"source,omitempty"`
+	Verification    string `json:"verification,omitempty"`
+	DeliveryStatus  string `json:"deliveryStatus,omitempty"`
+	DeliveryPath    string `json:"deliveryPath,omitempty"`
+	OriginalSHA256  string `json:"originalSha256,omitempty"`
+	ObservedSHA256  string `json:"observedSha256,omitempty"`
+	HashCheck       string `json:"hashCheck,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 type deliverableBundle struct {

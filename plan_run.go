@@ -24,25 +24,30 @@ const (
 )
 
 type planOutputResult struct {
-	Name          string `json:"name"`
-	Storage       string `json:"storage"`
-	StorageRoot   string `json:"storageRoot,omitempty"`
-	Path          string `json:"path"`
-	DeclaredPath  string `json:"declaredPath,omitempty"`
-	Role          string `json:"role,omitempty"`
-	Verify        string `json:"verify"`
-	Allocation    string `json:"allocation,omitempty"`
-	Status        string `json:"status"`
-	Source        string `json:"source,omitempty"`
-	Verification  string `json:"verification,omitempty"`
-	ServerPath    string `json:"serverPath,omitempty"`
-	LocalPath     string `json:"localPath,omitempty"`
-	LocalMapped   bool   `json:"localMapped,omitempty"`
-	HandoffReady  bool   `json:"handoffReady,omitempty"`
-	Bytes         int64  `json:"bytes,omitempty"`
-	SHA256        string `json:"sha256,omitempty"`
-	RecoveredPath string `json:"recoveredPath,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Name            string `json:"name"`
+	Storage         string `json:"storage"`
+	StorageRoot     string `json:"storageRoot,omitempty"`
+	Path            string `json:"path"`
+	DeclaredPath    string `json:"declaredPath,omitempty"`
+	Role            string `json:"role,omitempty"`
+	Verify          string `json:"verify"`
+	Allocation      string `json:"allocation,omitempty"`
+	Deliver         string `json:"deliver,omitempty"`
+	Status          string `json:"status"`
+	Source          string `json:"source,omitempty"`
+	Verification    string `json:"verification,omitempty"`
+	DeliveryStatus  string `json:"deliveryStatus,omitempty"`
+	DeliveryPath    string `json:"deliveryPath,omitempty"`
+	SourceSessionID string `json:"sourceSessionId,omitempty"`
+	SourceJobID     string `json:"sourceJobId,omitempty"`
+	ServerPath      string `json:"serverPath,omitempty"`
+	LocalPath       string `json:"localPath,omitempty"`
+	LocalMapped     bool   `json:"localMapped,omitempty"`
+	HandoffReady    bool   `json:"handoffReady,omitempty"`
+	Bytes           int64  `json:"bytes,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	RecoveredPath   string `json:"recoveredPath,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 type planResolvedOutput struct {
@@ -59,6 +64,7 @@ type planResolvedOutput struct {
 	Role         string
 	Verify       string
 	Allocation   string
+	Deliver      string
 }
 
 type planTaskResult struct {
@@ -123,6 +129,7 @@ type planRunResult struct {
 	PlanSHA256       string            `json:"planSha256,omitempty"`
 	Project          string            `json:"project,omitempty"`
 	Review           *planReviewResult `json:"review,omitempty"`
+	Workflow         *workflowSummary  `json:"workflow,omitempty"`
 	ContextID        string            `json:"contextId,omitempty"`
 	ContextName      string            `json:"contextName,omitempty"`
 	ContextSource    string            `json:"contextSource,omitempty"`
@@ -157,6 +164,8 @@ type planRunOptions struct {
 	qc            string
 	includeOutput bool
 	keepSession   bool
+	workflow      bool
+	target        string
 }
 
 type planSessionRegistry struct {
@@ -282,13 +291,24 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		mounts:      opts.mounts,
 		qc:          opts.qc,
 		maxParallel: opts.maxParallel,
+		workflow:    opts.workflow,
+		target:      opts.target,
 	})
+	resultKind := check.Kind
+	if resultKind == "" {
+		if opts.workflow {
+			resultKind = plan.KindWorkflow
+		} else {
+			resultKind = plan.Kind
+		}
+	}
 	failure := planRunResult{
 		SchemaVersion:    cliResultSchemaVersion,
-		Kind:             plan.Kind,
+		Kind:             resultKind,
 		Name:             check.Name,
 		File:             check.File,
 		PlanSHA256:       check.PlanSHA256,
+		Workflow:         check.Workflow,
 		Tasks:            []planTaskResult{},
 		QC:               qcSummary{Policy: qcPolicyErrors, Status: qcNotRun},
 		Deliverables:     newDeliverableBundle(),
@@ -302,8 +322,12 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		return failure, writePlanRunOutput(ioStreams.stdout, opts.cfg.Output, failure, 2)
 	}
 	if !check.OK {
+		failure.Kind = loaded.Kind
 		failure.OK = false
-		failure.Error = "plan preflight failed: " + planIssueMessages(check.Issues)
+		failure.Error = "workflow preflight failed: " + planIssueMessages(check.Issues)
+		if loaded.Kind != plan.KindWorkflow {
+			failure.Error = "plan preflight failed: " + planIssueMessages(check.Issues)
+		}
 		failure.ErrorCode = "preflight.failed"
 		failure.Phase = "preflight"
 		return failure, writePlanRunOutput(ioStreams.stdout, opts.cfg.Output, failure, 2)
@@ -377,7 +401,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		return failure, writePlanRunOutput(ioStreams.stdout, opts.cfg.Output, failure, 2)
 	}
 	defer releaseClaims()
-	recorder, recordErr := newRunRecorder(artifact.Dir, "compute-plan", artifact.RunID)
+	recorder, recordErr := newRunRecorder(artifact.Dir, loaded.Kind, artifact.RunID)
 	if recordErr != nil {
 		failure.Error = recordErr.Error()
 		failure.ErrorCode = "record.failed"
@@ -390,7 +414,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		record.Phase = "auth"
 		record.ArtifactDir = artifact.Dir
 		record.Source = runSource{
-			Operation:     "compute-plan",
+			Operation:     loaded.Kind,
 			PlanPath:      loaded.Path,
 			PlanSHA256:    failure.PlanSHA256,
 			ProjectPath:   manifestPath(manifest),
@@ -524,7 +548,12 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		pending := make([]plan.Task, 0, len(level))
 		for _, id := range level {
 			task := byID[id]
-			blockedBy := failedNeeds(task, results)
+			var blockedBy []string
+			if loaded.Kind == plan.KindWorkflow {
+				blockedBy = conditionBlockers(task, results)
+			} else {
+				blockedBy = failedNeeds(task, results)
+			}
 			inputProblems := runner.inputBlockers(task, results)
 			if len(blockedBy) > 0 || len(inputProblems) > 0 {
 				blockedInputs := make([]string, 0, len(inputProblems))
@@ -538,6 +567,15 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 				if len(blockedInputs) > 0 {
 					messageParts = append(messageParts, "required input not satisfied: "+strings.Join(blockedInputs, "; "))
 				}
+				errorCode := "plan.blocked"
+				if loaded.Kind == plan.KindWorkflow {
+					switch {
+					case len(blockedBy) > 0:
+						errorCode = "workflow.condition_unmet"
+					case len(blockedInputs) > 0:
+						errorCode = "workflow.input_missing"
+					}
+				}
 				results[id] = planTaskResult{
 					ID:            id,
 					Name:          task.Name,
@@ -547,11 +585,15 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 					BlockedInputs: blockedInputs,
 					QC:            qcSummary{Policy: effectivePlanQC(loaded, task, opts.qc, projectQC), Status: qcNotRun},
 					Error:         strings.Join(messageParts, "; "),
-					ErrorCode:     "plan.blocked",
+					ErrorCode:     errorCode,
 				}
 				continue
 			}
 			pending = append(pending, task)
+		}
+		priorResults := make(map[string]planTaskResult, len(results))
+		for id, result := range results {
+			priorResults[id] = result
 		}
 
 		sem := make(chan struct{}, runner.maxParallel)
@@ -578,7 +620,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 					return
 				}
 				defer func() { <-sem }()
-				result := runner.runTask(ctx, task)
+				result := runner.runTask(ctx, task, priorResults)
 				mu.Lock()
 				results[task.ID] = result
 				mu.Unlock()
@@ -647,7 +689,7 @@ func runPlan(parent context.Context, ioStreams cliIO, opts planRunOptions) (plan
 		keepReason = "run record could not be written; sessions kept so remote work can still be recovered"
 		failure.Warnings = append(failure.Warnings, "sessions were kept because the run record could not be written; query the task/job IDs before reclaiming them")
 	case planHasUnfinished(ordered):
-		keepReason = "a plan task has no verified terminal state"
+		keepReason = "a task has no verified terminal state"
 		failure.Warnings = append(failure.Warnings, "sessions were kept because at least one task has no verified terminal state; query the task/job IDs before reclaiming them")
 	case planHasUncertainSubmission(ordered):
 		keepReason = "a task submission did not return a job ID; the remote state is unknown"
@@ -795,6 +837,7 @@ func resolvePlanOutputs(loaded plan.Plan, manifest *project.Manifest, mounts pro
 				Role:         effectiveOutputRole(output),
 				Verify:       plan.OutputVerify(output),
 				Allocation:   allocation,
+				Deliver:      strings.ToLower(strings.TrimSpace(output.Deliver)),
 			}
 		}
 		resolved[task.ID] = byName
@@ -827,7 +870,7 @@ func planRecordOutputs(resolved map[string]map[string]planResolvedOutput) []runR
 				StorageRoot: output.StorageRoot, DeclaredPath: output.DeclaredPath,
 				Path: output.Path, ServerPath: output.ServerPath, LocalPath: output.LocalPath,
 				LocalMapped: output.LocalMapped, Role: output.Role, Verify: output.Verify,
-				Allocation: output.Allocation,
+				Allocation: output.Allocation, Deliver: output.Deliver,
 			})
 		}
 	}
@@ -850,7 +893,7 @@ func planRecordTasks(loaded plan.Plan, resolved map[string]map[string]planResolv
 				StorageRoot: output.StorageRoot, DeclaredPath: output.DeclaredPath,
 				Path: output.Path, ServerPath: output.ServerPath, LocalPath: output.LocalPath,
 				LocalMapped: output.LocalMapped, Role: output.Role, Verify: output.Verify,
-				Allocation: output.Allocation,
+				Allocation: output.Allocation, Deliver: output.Deliver,
 			})
 		}
 		sort.Slice(entry.Outputs, func(i, j int) bool { return entry.Outputs[i].Name < entry.Outputs[j].Name })
@@ -952,6 +995,142 @@ func planTaskSessionMode(loaded plan.Plan, task plan.Task) string {
 		return "isolated"
 	}
 	return "shared"
+}
+
+// workflowTaskSucceeded is the explicit success condition for a workflow step:
+// the job reached a verified terminal state with successful execution, the
+// configured SAS log gate passed (or QC was explicitly disabled), and declared
+// outputs/handoffs were satisfied. Warnings are allowed only when the selected
+// QC policy allows them (for example qc: errors allows warnings; qc: warnings
+// and qc: strict fail them).
+func workflowTaskSucceeded(result planTaskResult) bool {
+	if result.Status != statusSucceeded && result.Status != statusWarning {
+		return false
+	}
+	if result.JobID == "" || !isTerminalComputeState(result.State) {
+		return false
+	}
+	switch result.QC.Status {
+	case qcPassed:
+	case qcNotRun:
+		if result.QC.Policy != qcPolicyOff {
+			return false
+		}
+	default:
+		return false
+	}
+	switch result.ArtifactStatus {
+	case "verified", "reference", "not_declared":
+	default:
+		return false
+	}
+	return true
+}
+
+func workflowTaskFailed(result planTaskResult) bool {
+	switch result.Status {
+	case statusFailed, statusCanceled, statusTimedOut:
+		return true
+	case statusSucceeded, statusWarning:
+		// Execution may have completed while the log gate or required artifact
+		// condition failed (for example warnings rejected by qc: warnings).
+		// That is still a failed success condition for a diagnostic branch;
+		// submission_unknown/blocked/not_started remain distinct.
+		return !workflowTaskSucceeded(result)
+	default:
+		return false
+	}
+}
+
+func conditionBlockers(task plan.Task, results map[string]planTaskResult) []string {
+	if len(task.Conditions) == 0 {
+		return failedNeeds(task, results)
+	}
+	var blocked []string
+	for _, condition := range task.Conditions {
+		if condition.Implicit {
+			// inputs.from creates both a graph edge and an input handoff
+			// requirement; inputBlockers reports the missing/unusable input as
+			// workflow.input_missing rather than duplicating it as a pure
+			// condition failure.
+			continue
+		}
+		result, exists := results[condition.Task]
+		description := condition.Task
+		matched := false
+		switch condition.On {
+		case plan.ConditionFailed:
+			description += ".Failed"
+			if exists {
+				matched = workflowTaskFailed(result)
+			}
+		default:
+			if exists {
+				matched = workflowTaskSucceeded(result)
+			}
+		}
+		if !matched {
+			blocked = append(blocked, description)
+		}
+	}
+	sort.Strings(blocked)
+	return blocked
+}
+
+func workflowExecutionBindingValue(result planTaskResult) string {
+	switch result.Status {
+	case statusBlocked:
+		return "blocked"
+	case statusNotStarted:
+		return "not_started"
+	}
+	switch strings.ToLower(strings.TrimSpace(result.ExecutionStatus)) {
+	case "succeeded":
+		return "succeeded"
+	case "warning":
+		return "warning"
+	case "failed":
+		return "failed"
+	case "canceled":
+		return "canceled"
+	case "timedout", "timed_out":
+		return "timed_out"
+	case "accepted":
+		return "running"
+	case "unknown", "":
+		return "unknown"
+	default:
+		return "unknown"
+	}
+}
+
+func workflowGateBindingValue(result planTaskResult) string {
+	switch result.QC.Status {
+	case qcPassed:
+		return "passed"
+	case qcFailed:
+		return "failed"
+	case qcIncomplete:
+		return "incomplete"
+	default:
+		return "not_run"
+	}
+}
+
+func workflowArtifactBindingValue(result planTaskResult) string {
+	switch result.ArtifactStatus {
+	case "verified", "reference":
+		return "satisfied"
+	case "incomplete":
+		return "incomplete"
+	case "not_declared":
+		return "not_declared"
+	default:
+		if result.Status == statusNotStarted || result.Status == statusBlocked {
+			return "not_evaluated"
+		}
+		return "incomplete"
+	}
 }
 
 func failedNeeds(task plan.Task, results map[string]planTaskResult) []string {
@@ -1060,7 +1239,7 @@ func planRecordTasksFromResults(loaded plan.Plan, ordered []planTaskResult, reso
 				StorageRoot: output.StorageRoot, DeclaredPath: output.DeclaredPath,
 				Path: output.Path, ServerPath: output.ServerPath, LocalPath: output.LocalPath,
 				LocalMapped: output.LocalMapped, Role: output.Role, Verify: output.Verify,
-				Allocation: output.Allocation,
+				Allocation: output.Allocation, Deliver: output.Deliver,
 			})
 		}
 		for _, output := range result.Outputs {
@@ -1068,9 +1247,14 @@ func planRecordTasksFromResults(loaded plan.Plan, ordered []planTaskResult, reso
 				if entry.Outputs[index].Name != output.Name {
 					continue
 				}
+				entry.Outputs[index].Deliver = output.Deliver
 				entry.Outputs[index].Status = output.Status
 				entry.Outputs[index].Source = output.Source
 				entry.Outputs[index].Verification = output.Verification
+				entry.Outputs[index].DeliveryStatus = output.DeliveryStatus
+				entry.Outputs[index].DeliveryPath = output.DeliveryPath
+				entry.Outputs[index].SourceSessionID = output.SourceSessionID
+				entry.Outputs[index].SourceJobID = output.SourceJobID
 				entry.Outputs[index].LocalPath = output.LocalPath
 				entry.Outputs[index].LocalMapped = output.LocalMapped
 				entry.Outputs[index].Bytes = output.Bytes
@@ -1094,8 +1278,10 @@ func planRecordOutputsFromResults(ordered []planTaskResult, resolved map[string]
 				StorageRoot: output.StorageRoot, DeclaredPath: output.DeclaredPath,
 				Path: output.Path, ServerPath: output.ServerPath, LocalPath: output.LocalPath,
 				LocalMapped: output.LocalMapped, Role: output.Role, Verify: output.Verify,
-				Allocation: output.Allocation, Status: output.Status, Source: output.Source,
-				Verification: output.Verification, Bytes: output.Bytes, SHA256: output.SHA256,
+				Allocation: output.Allocation, Deliver: output.Deliver, Status: output.Status, Source: output.Source,
+				Verification: output.Verification, DeliveryStatus: output.DeliveryStatus,
+				DeliveryPath: output.DeliveryPath, SourceSessionID: output.SourceSessionID,
+				SourceJobID: output.SourceJobID, Bytes: output.Bytes, SHA256: output.SHA256,
 				Error: output.Error, HandoffReady: output.HandoffReady,
 			}
 			outputs = append(outputs, item)
@@ -1316,68 +1502,111 @@ func aggregatePlanQC(loaded plan.Plan, tasks []planTaskResult, override string) 
 }
 
 func aggregatePlanDeliverables(loaded plan.Plan, tasks []planTaskResult) deliverableBundle {
-	expected := 0
+	requiredRefs := map[string]struct{}{}
+	if loaded.Kind == plan.KindWorkflow && len(loaded.Acceptance) > 0 {
+		for _, ref := range loaded.Acceptance {
+			requiredRefs[ref] = struct{}{}
+		}
+	}
+	type wanted struct {
+		taskID string
+		output plan.Output
+	}
+	var selected []wanted
 	for _, task := range loaded.Tasks {
 		for _, output := range task.Outputs {
-			if output.Role == plan.RoleIntermediate {
+			if len(requiredRefs) > 0 {
+				if _, ok := requiredRefs[task.ID+"."+output.Name]; !ok {
+					continue
+				}
+			} else if output.Role == plan.RoleIntermediate {
 				continue
 			}
-			expected++
+			selected = append(selected, wanted{taskID: task.ID, output: output})
 		}
 	}
-	if expected == 0 {
+	if len(selected) == 0 {
 		return newDeliverableBundle()
 	}
-	bundle := deliverableBundle{Status: deliverableIncomplete, Expected: expected}
+	bundle := deliverableBundle{Status: deliverableIncomplete, Expected: len(selected)}
 	allReference := true
+	resultsByTask := map[string]planTaskResult{}
 	for _, task := range tasks {
-		for _, output := range task.Outputs {
-			if output.Role == plan.RoleIntermediate {
-				continue
+		resultsByTask[task.ID] = task
+	}
+	for _, item := range selected {
+		task := resultsByTask[item.taskID]
+		var matched *planOutputResult
+		for index := range task.Outputs {
+			if task.Outputs[index].Name == item.output.Name {
+				matched = &task.Outputs[index]
+				break
 			}
+		}
+		if matched == nil {
 			entry := deliverableFile{
-				Name:         output.Name,
-				Required:     true,
-				Path:         output.ServerPath,
-				Size:         int(output.Bytes),
-				SHA256:       output.SHA256,
-				Source:       "plan-output",
-				Verification: output.Verification,
-				SourceJob:    task.JobID,
-			}
-			if output.LocalPath != "" {
-				entry.Source = "plan-output-local-mount"
-			}
-			switch output.Status {
-			case planDeliverableVerified:
-				entry.Status = deliverableCollected
-				if entry.Verification == "" {
-					entry.Verification = "sha256-and-format"
-				}
-				bundle.Collected++
-				allReference = false
-			case planDeliverableReference:
-				entry.Status = planDeliverableReference
-				if entry.Verification == "" {
-					entry.Verification = "reference-only"
-				}
-			case deliverableMissing, deliverableInvalid, deliverableUnreadable, deliverableUnsupported:
-				entry.Status = output.Status
-				entry.Error = output.Error
-				bundle.Missing++
-				allReference = false
-			default:
-				entry.Status = deliverableUnsupported
-				entry.Error = output.Error
-				allReference = false
+				Name: item.taskID + "." + item.output.Name, Required: true, Source: "plan-output",
+				Status: deliverableMissing, Verification: "not-run",
+				Error:     fmt.Sprintf("required output %s.%s was not recorded (task status %s)", item.taskID, item.output.Name, firstNonEmpty(task.Status, "not_started")),
+				SourceJob: task.JobID, SourceSessionID: task.Session,
 			}
 			bundle.Files = append(bundle.Files, entry)
+			bundle.Missing++
+			allReference = false
+			continue
 		}
+		output := *matched
+		entry := deliverableFile{
+			Name:            output.Name,
+			Required:        true,
+			Path:            output.DeliveryPath,
+			ServerPath:      output.ServerPath,
+			LocalPath:       output.LocalPath,
+			Size:            int(output.Bytes),
+			SHA256:          output.SHA256,
+			Source:          "plan-output",
+			SourceJob:       firstNonEmpty(output.SourceJobID, task.JobID),
+			SourceSessionID: firstNonEmpty(output.SourceSessionID, task.Session),
+			Verification:    output.Verification,
+			DeliveryStatus:  output.DeliveryStatus,
+			DeliveryPath:    output.DeliveryPath,
+		}
+		if output.LocalPath != "" {
+			entry.Source = "plan-output-local-mount"
+		}
+		if output.DeliveryStatus == "saved" {
+			entry.Source = "local-delivery:" + firstNonEmpty(output.Source, "artifact")
+		}
+		switch output.Status {
+		case planDeliverableVerified:
+			entry.Status = deliverableCollected
+			if entry.Verification == "" {
+				entry.Verification = "sha256-and-format"
+			}
+			bundle.Collected++
+			allReference = false
+		case planDeliverableReference:
+			entry.Status = planDeliverableReference
+			if entry.Verification == "" {
+				entry.Verification = "reference-only"
+			}
+		case deliverableMissing, deliverableInvalid, deliverableUnreadable, deliverableUnsupported:
+			entry.Status = output.Status
+			entry.Error = output.Error
+			bundle.Missing++
+			allReference = false
+		default:
+			entry.Status = deliverableUnsupported
+			entry.Error = output.Error
+			bundle.Missing++
+			allReference = false
+		}
+		bundle.Files = append(bundle.Files, entry)
 	}
 	switch {
 	case bundle.Missing > 0:
 		bundle.Status = deliverableIncomplete
-	case bundle.Collected == expected:
+	case bundle.Collected == len(selected):
 		bundle.Status = deliverableCollected
 	case allReference:
 		bundle.Status = planDeliverableReference
@@ -1415,7 +1644,7 @@ func planSessionBaseName(name string) string {
 
 // runTask executes one plan node. It never resubmits after an uncertain
 // submission; the job ID is recorded in the result as soon as it is known.
-func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult {
+func (r *planRunner) runTask(ctx context.Context, task plan.Task, priorResults map[string]planTaskResult) planTaskResult {
 	qcPolicy := effectivePlanQC(r.loaded, task, r.qcOverride, r.projectQC)
 	result := planTaskResult{
 		ID:               task.ID,
@@ -1440,6 +1669,15 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 	}
 	result.ProgramSHA256 = summary.SHA256
 	result.ProgramHashSource = summary.HashSource
+	dirPrepCode, dirPrepErr := buildRunDirectoryPrepareSAS(task.ID, r.outputs[task.ID])
+	if dirPrepErr != nil {
+		result.Status = statusFailed
+		result.ExecutionStatus = statusFailed
+		result.Error = dirPrepErr.Error()
+		result.ErrorCode = "plan.directory_prepare_invalid"
+		result.Phase = "preflight"
+		return result
+	}
 
 	group := plan.EffectiveSession(r.loaded, task)
 	var session planSessionInfo
@@ -1465,7 +1703,7 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 	result.Session = session.ID
 	if r.artifactDir != "" {
 		checkpoint := map[string]any{
-			"kind":      "compute-plan-task-session",
+			"kind":      r.loaded.Kind + "-task-session",
 			"plan":      r.loaded.Name,
 			"task":      task.ID,
 			"sessionId": session.ID,
@@ -1559,6 +1797,29 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 			macroValues["VIYA_OUTPUT_DIR"] = dir
 		}
 	}
+	if r.loaded.Kind == plan.KindWorkflow && r.manifest != nil {
+		for _, input := range r.loaded.WorkflowInputs {
+			location, resolveErr := r.manifest.Resolve(input.Storage, input.Path, r.mounts)
+			if resolveErr != nil {
+				result.Status = statusFailed
+				result.ExecutionStatus = statusFailed
+				result.Error = fmt.Sprintf("resolve workflow input %s: %v", input.Name, resolveErr)
+				result.ErrorCode = "plan.input_unavailable"
+				return result
+			}
+			macroValues["VIYA_INPUT_"+strings.ToUpper(input.Name)] = location.ServerPath
+		}
+		for _, condition := range task.Conditions {
+			upstream, exists := priorResults[condition.Task]
+			if !exists {
+				continue
+			}
+			prefix := "VIYA_STEP_" + strings.ToUpper(condition.Task)
+			macroValues[prefix+"_EXECUTION"] = workflowExecutionBindingValue(upstream)
+			macroValues[prefix+"_GATE"] = workflowGateBindingValue(upstream)
+			macroValues[prefix+"_ARTIFACTS"] = workflowArtifactBindingValue(upstream)
+		}
+	}
 	inputPaths, inputErr := r.inputPaths(task)
 	if inputErr != nil {
 		result.Status = statusFailed
@@ -1579,7 +1840,11 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 		return result
 	}
 	probeSnippet, probes := r.existenceProbe(task)
-	code = preamble + "\n" + code
+	if dirPrepCode != "" {
+		code = preamble + "\n" + dirPrepCode + "\n" + code
+	} else {
+		code = preamble + "\n" + code
+	}
 	if probeSnippet != "" {
 		code = code + "\n" + probeSnippet
 	}
@@ -1609,7 +1874,7 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 		BeforeSubmit: func() error {
 			if r.artifactDir != "" {
 				checkpoint := map[string]any{
-					"kind":        "compute-plan-task-submitting",
+					"kind":        r.loaded.Kind + "-task-submitting",
 					"plan":        r.loaded.Name,
 					"task":        task.ID,
 					"sessionId":   session.ID,
@@ -1643,7 +1908,7 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 			submittedJobID = jobID
 			if r.artifactDir != "" {
 				checkpoint := map[string]any{
-					"kind":        "compute-plan-task",
+					"kind":        r.loaded.Kind + "-task",
 					"plan":        r.loaded.Name,
 					"task":        task.ID,
 					"sessionId":   session.ID,
@@ -1751,6 +2016,20 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 	}
 	if err != nil {
 		result.Error = err.Error()
+		if prepPath, prepFailed := directoryPrepareFailure(result.LogText); prepFailed {
+			result.ErrorCode = "plan.directory_prepare_failed"
+			result.Phase = "prepare"
+			result.Error = fmt.Sprintf("run directory preparation failed on the target Compute pod for %s: the directory could not be created or verified (%v)", prepPath, err)
+			result.Status = statusFailed
+			result.LogGateStatus = result.QC.Status
+			_ = r.updateRecord(func(record *runRecord) {
+				updatePlanRecordTask(record, result)
+				record.Status = planRecordSubmissionStatus(ctx, []planTaskResult{result})
+				record.ErrorCode = result.ErrorCode
+				record.Error = result.Error
+			})
+			return result
+		}
 		if result.JobID == "" {
 			result.Status = statusUnknown
 			result.ExecutionStatus = statusUnknown
@@ -1831,6 +2110,10 @@ func (r *planRunner) runTask(ctx context.Context, task plan.Task) planTaskResult
 				result.ErrorCode = "plan.artifact_missing"
 				if output.Status == deliverableInvalid || output.Status == deliverableUnreadable || output.Status == deliverableUnsupported {
 					result.ErrorCode = "plan.artifact_invalid"
+				}
+				if output.DeliveryStatus == "failed" {
+					result.ErrorCode = "plan.delivery_failed"
+					first = "local delivery for declared output " + output.Name + " failed: " + output.Error
 				}
 				break
 			}
@@ -1916,9 +2199,14 @@ func updatePlanRecordTask(record *runRecord, result planTaskResult) {
 				if entry.Outputs[outIndex].Name != output.Name {
 					continue
 				}
+				entry.Outputs[outIndex].Deliver = output.Deliver
 				entry.Outputs[outIndex].Status = output.Status
 				entry.Outputs[outIndex].Source = output.Source
 				entry.Outputs[outIndex].Verification = output.Verification
+				entry.Outputs[outIndex].DeliveryStatus = output.DeliveryStatus
+				entry.Outputs[outIndex].DeliveryPath = output.DeliveryPath
+				entry.Outputs[outIndex].SourceSessionID = output.SourceSessionID
+				entry.Outputs[outIndex].SourceJobID = output.SourceJobID
 				entry.Outputs[outIndex].ServerPath = output.ServerPath
 				entry.Outputs[outIndex].LocalPath = output.LocalPath
 				entry.Outputs[outIndex].LocalMapped = output.LocalMapped
@@ -1934,8 +2222,10 @@ func updatePlanRecordTask(record *runRecord, result planTaskResult) {
 					StorageRoot: output.StorageRoot, DeclaredPath: output.DeclaredPath,
 					Path: output.Path, ServerPath: output.ServerPath, LocalPath: output.LocalPath,
 					LocalMapped: output.LocalMapped, Role: output.Role, Verify: output.Verify,
-					Allocation: output.Allocation, Status: output.Status, Source: output.Source,
-					Verification: output.Verification, Bytes: output.Bytes, SHA256: output.SHA256,
+					Allocation: output.Allocation, Deliver: output.Deliver, Status: output.Status, Source: output.Source,
+					Verification: output.Verification, DeliveryStatus: output.DeliveryStatus,
+					DeliveryPath: output.DeliveryPath, SourceSessionID: output.SourceSessionID,
+					SourceJobID: output.SourceJobID, Bytes: output.Bytes, SHA256: output.SHA256,
 					Error: output.Error, HandoffReady: output.HandoffReady,
 				})
 			}
@@ -2127,6 +2417,17 @@ func planBindingResetNames(loaded plan.Plan) []string {
 			}
 		}
 	}
+	if loaded.Kind == plan.KindWorkflow {
+		for _, input := range loaded.WorkflowInputs {
+			add("VIYA_INPUT_" + strings.ToUpper(input.Name))
+		}
+		for _, task := range loaded.Tasks {
+			prefix := "VIYA_STEP_" + strings.ToUpper(task.ID)
+			add(prefix + "_EXECUTION")
+			add(prefix + "_GATE")
+			add(prefix + "_ARTIFACTS")
+		}
+	}
 	return names
 }
 
@@ -2237,13 +2538,14 @@ func (r *planRunner) programForTask(task plan.Task, result *planTaskResult) (str
 func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID string, probeResults map[string]existenceProbeResult) []planOutputResult {
 	results := make([]planOutputResult, 0, len(task.Outputs))
 	resolvedMap := r.outputs[task.ID]
-	for _, output := range task.Outputs {
+	for outputIndex, output := range task.Outputs {
 		verify := plan.OutputVerify(output)
 		role := effectiveOutputRole(output)
 		allocation := plan.OutputAllocation(output)
 		entry := planOutputResult{
 			Name: output.Name, Storage: output.Storage, Path: output.Path,
 			DeclaredPath: output.Path, Role: role, Verify: verify, Allocation: allocation,
+			Deliver: strings.ToLower(strings.TrimSpace(output.Deliver)),
 		}
 		resolved, exists := resolvedMap[output.Name]
 		if !exists {
@@ -2261,6 +2563,7 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 		entry.Role = resolved.Role
 		entry.Verify = resolved.Verify
 		entry.Allocation = resolved.Allocation
+		entry.Deliver = resolved.Deliver
 		entry.ServerPath = resolved.ServerPath
 		entry.LocalPath = resolved.LocalPath
 		entry.LocalMapped = resolved.LocalMapped
@@ -2271,6 +2574,30 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 			entry.Error = resolved.LocalError
 			results = append(results, entry)
 			continue
+		}
+		completeVerified := func(content []byte, source, verification string) {
+			entry.Status = planDeliverableVerified
+			entry.Source = source
+			entry.Verification = verification
+			entry.HandoffReady = true
+			entry.Bytes = int64(len(content))
+			entry.SHA256 = sha256HexBytes(content)
+			entry.SourceSessionID = sessionID
+			entry.SourceJobID = jobID
+			if resolved.Deliver == plan.DeliverLocal {
+				rel := planDeliveryRelativePath(task.ID, output.Name, resolved.ServerPath, outputIndex)
+				saved, err := saveLocalDelivery(r.artifactDir, rel, content)
+				if err != nil {
+					entry.Status = deliverableUnreadable
+					entry.Verification = "local-delivery-write-failed"
+					entry.DeliveryStatus = "failed"
+					entry.HandoffReady = false
+					entry.Error = err.Error()
+					return
+				}
+				entry.DeliveryStatus = "saved"
+				entry.DeliveryPath = saved
+			}
 		}
 
 		if allocation == plan.AllocationFixed {
@@ -2396,12 +2723,7 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 						results = append(results, entry)
 						continue
 					}
-					entry.Status = planDeliverableVerified
-					entry.Source = "compute-file-session"
-					entry.Verification = "compute-file-sha256-and-format"
-					entry.HandoffReady = true
-					entry.Bytes = content.Bytes
-					entry.SHA256 = content.SHA256
+					completeVerified(content.Content, "compute-file-session", "compute-file-sha256-and-format")
 					results = append(results, entry)
 					continue
 				}
@@ -2437,6 +2759,38 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 				results = append(results, entry)
 				continue
 			}
+			if resolved.Deliver == plan.DeliverLocal {
+				content, readErr := readLocalOutputBytes(resolved.LocalPath, maxBatchDeliverableBytes)
+				if readErr != nil {
+					entry.Status = deliverableUnreadable
+					entry.Verification = "local-delivery-read-failed"
+					entry.DeliveryStatus = "failed"
+					entry.Error = readErr.Error()
+					results = append(results, entry)
+					continue
+				}
+				if err := validateDeliverableBytes(firstNonEmpty(resolved.Path, output.Name), content); err != nil {
+					entry.Status = deliverableInvalid
+					entry.Verification = "local-format-invalid"
+					entry.DeliveryStatus = "failed"
+					entry.Error = err.Error()
+					entry.Bytes = int64(len(content))
+					entry.SHA256 = sha256HexBytes(content)
+					results = append(results, entry)
+					continue
+				}
+				if sha256HexBytes(content) != digest.SHA256 || int64(len(content)) != digest.Bytes {
+					entry.Status = deliverableUnreadable
+					entry.Verification = "local-delivery-read-inconsistent"
+					entry.DeliveryStatus = "failed"
+					entry.Error = fmt.Sprintf("local output %s changed between verification and local delivery read", resolved.LocalPath)
+					results = append(results, entry)
+					continue
+				}
+				completeVerified(content, "local-mount", "sha256-and-format")
+				results = append(results, entry)
+				continue
+			}
 			if err := validateLocalContent(resolved.LocalPath, resolved.LocalPath, digest.Bytes); err != nil {
 				entry.Status = deliverableInvalid
 				entry.Verification = "local-format-invalid"
@@ -2452,6 +2806,8 @@ func (r *planRunner) verifyOutputs(task plan.Task, sessionID string, jobID strin
 			entry.HandoffReady = true
 			entry.Bytes = digest.Bytes
 			entry.SHA256 = digest.SHA256
+			entry.SourceSessionID = sessionID
+			entry.SourceJobID = jobID
 			results = append(results, entry)
 		}
 	}
@@ -2496,7 +2852,11 @@ func writePlanRunText(w io.Writer, result planRunResult) error {
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(w, "plan: %s\n", firstNonEmpty(result.Name, result.File)); err != nil {
+	kindLabel := "plan"
+	if result.Kind == plan.KindWorkflow {
+		kindLabel = "workflow"
+	}
+	if _, err := fmt.Fprintf(w, "%s: %s\n", kindLabel, firstNonEmpty(result.Name, result.File)); err != nil {
 		return err
 	}
 	if result.Status != "" {
