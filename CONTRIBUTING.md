@@ -49,8 +49,11 @@ paths. Any live check needs an explicitly approved target and scope; use the
   commands and results, and any target-environment checks still needed.
   Update the relevant schema, tests, examples, both READMEs, and embedded
   Skill/reference whenever their documented contract changes.
-- Describe release-note-worthy changes for [CHANGELOG.md](CHANGELOG.md).
-  Maintainers manage tags and publishing through the [release runbook](docs/release.md).
+- Use Conventional Commits on `main` (`feat`, `fix`, `perf`, `revert`, with
+  `!:` or `BREAKING CHANGE:` for breaking changes): release-please derives the
+  version bump and [CHANGELOG.md](CHANGELOG.md) entries from them. Do not edit
+  release-please-managed changelog sections or push tags by hand. Maintainers
+  manage releases through the [release runbook](docs/release.md).
 
 ## Source and attribution
 

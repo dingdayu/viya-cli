@@ -29,7 +29,7 @@ The example below uses `gh`, Cosign v3.0.5, and standard Linux shell tools. Obta
     --pattern "$archive" --pattern "$archive.sha256" --pattern "$archive.sigstore.json"
   cosign verify-blob --bundle "$archive.sigstore.json" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity "https://github.com/dingdayu/viya-cli/.github/workflows/release.yml@refs/tags/$tag" \
+    --certificate-identity "https://github.com/dingdayu/viya-cli/.github/workflows/release.yml@refs/heads/main" \
     "$archive"
   test "$(sha256sum -- "$archive")" = "$(cat -- "$archive.sha256")"
   tar -xzf "$archive"

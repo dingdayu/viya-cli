@@ -1,0 +1,64 @@
+# release-please: keeps a "release PR" up to date with the changelog and the
+# next semver version (from Conventional Commits). Merging that PR creates a
+# DRAFT GitHub release + tag and emits the tag/version outputs consumed by
+# .github/workflows/release.yml (via workflow_call).
+name: release-please
+
+on:
+  # This is a reusable workflow driven ONLY by release.yml (which triggers on
+  # push to main). It deliberately has NO `on: push` of its own: running it
+  # both standalone and via workflow_call would run release-please twice on
+  # the same PR, racing on its labels.
+  workflow_call:
+    # The caller (release.yml) maps RELEASE_PLEASE_PAT explicitly instead of
+    # using `secrets: inherit`, so this reusable workflow must declare the
+    # secret here or the workflow_call fails validation at startup. The value
+    # comes from the release-automation environment secret because the job
+    # below declares that environment; the caller job cannot set environment.
+    secrets:
+      RELEASE_PLEASE_PAT:
+        required: true
+    outputs:
+      release_created:
+        description: "true if a release (draft) was created"
+        value: ${{ jobs.release-please.outputs.release_created }}
+      tag_name:
+        description: "the release tag, e.g. v1.0.0"
+        value: ${{ jobs.release-please.outputs.tag_name }}
+      version:
+        description: "the release version without the leading v, e.g. 1.0.0"
+        value: ${{ jobs.release-please.outputs.version }}
+
+permissions:
+  contents: write # releases, tags
+  pull-requests: write # release PRs
+
+jobs:
+  release-please:
+    name: release-please
+    runs-on: ubuntu-latest
+    # Restrict access to RELEASE_PLEASE_PAT to a main-only environment so a
+    # same-repository pull request branch cannot read the secret by modifying
+    # a workflow file. This environment must not require reviewers: the job
+    # runs on every push to main to update the release PR.
+    environment: release-automation
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5
+        id: rp
+        with:
+          # A fine-grained PAT (not GITHUB_TOKEN) is passed here so the
+          # release PR / draft release are attributed to the PAT owner (a real
+          # user), not github-actions[bot]. This lets the release PR's events
+          # trigger CI automatically and avoids the bot-PR workflow-approval
+          # gate. Permissions needed: Contents + Pull requests (read/write).
+          token: ${{ secrets.RELEASE_PLEASE_PAT }}
+        # Config comes from release-please-config.json and
+        # .release-please-manifest.json at the repo root. The config sets
+        # draft:true together with force-tag-creation:true, so merging a
+        # release PR creates the git tag immediately; the next push-to-main
+        # run then finds this release boundary instead of regenerating a stale
+        # changelog. release.yml materializes/publishes the draft afterward.

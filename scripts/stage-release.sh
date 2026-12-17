@@ -25,10 +25,27 @@ if [[ "$tag" == *-rc.* ]]; then
   release_flags=(--prerelease --latest=false)
 fi
 
+# Extract the release notes for a tag from either the release-please format
+# (## [1.0.0](https://...)) or a legacy manual heading (## v1.0.0).
+extract_notes() {
+  local tag="$1" version="${1#v}" out="$2"
+  awk -v tag="$tag" -v version="$version" '
+    /^## / {
+      if (found) exit
+      if ($0 == "## " tag || $0 == "## " version ||
+          $0 == "## [" tag "]" || $0 == "## [" version "]" ||
+          index($0, "## [" tag "](") == 1 || index($0, "## [" version "](") == 1) {
+        found = 1
+        next
+      }
+    }
+    found { print }
+  ' CHANGELOG.md >"$out"
+}
+
 release_view=(gh release view "$tag" --repo "$repo" --json tagName,isDraft,isPrerelease,assets,url)
 if ! state=$("${release_view[@]}"); then
-  awk -v heading="## $tag" '$0 == heading { found = 1; next } found && /^## / { exit } found { print }' \
-    CHANGELOG.md > "$work/notes.md"
+  extract_notes "$tag" "$work/notes.md"
   grep -q '[^[:space:]]' "$work/notes.md"
   # The tag must already exist, and a duplicate release is rejected by GitHub.
   gh release create "$tag" --repo "$repo" --verify-tag --draft "${release_flags[@]}" \

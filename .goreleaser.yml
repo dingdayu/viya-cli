@@ -24,6 +24,9 @@ checksum:
   algorithm: sha256
   name_template: '{{ .ProjectName }}_v{{ .Version }}_linux_amd64.tar.gz.sha256'
 
+# The GitHub release, tag and CHANGELOG.md are owned by release-please
+# (release-please-config.json / .github/workflows/release.yml). GoReleaser only
+# builds, archives, and generates the SHA-256 checksum.
 changelog:
   disable: true
 release:

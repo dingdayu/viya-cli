@@ -1,46 +1,172 @@
-name: Release draft
+# Release workflow: single-build + sign + publish, driven by release-please.
+#
+# Triggered by every push to main. It first calls the reusable
+# .github/workflows/release-please.yml workflow, which keeps a release PR up
+# to date and — when that PR is merged — creates a DRAFT GitHub release + tag.
+# If a release was created, the build job below compiles the tagged commit
+# ONCE, smoke-tests the archive and uploads the unsigned bytes; sign signs the
+# archive with Cosign and uploads the bundle; publish stages the exact same
+# bytes into the draft, verifies the remote assets, and finally publishes the
+# draft with `gh`.
+#
+# Everything is built exactly once, so the checksum, signature bundle, GitHub
+# archives and smoke verification all describe the same bytes — no rebuild,
+# no cross-channel checksum drift. Any failure before the final
+# `gh release edit --draft=false` leaves the release as a draft (invisible
+# to users), so a tag can never be half-published.
+#
+# Recovery: the build job can be replayed for an existing tag through
+# `workflow_dispatch` (input: tag). That path skips release-please and reuses
+# the same idempotent steps, so a release that failed after the draft release
+# was created can be completed without hand-editing labels or pushing tags.
+# See "Adding a release" in docs/release.md.
+name: release
 
 on:
   push:
-    tags: ['v*.*.*']
+    branches:
+      - main
+  # Manual replay of a single tag (recovery after a failed stage). The
+  # workflow definition is taken from the ref selected when dispatching, so a
+  # fixed pipeline on main can repair a tag released by an older definition.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to rebuild and publish (e.g. v1.0.0)"
+        required: true
+        type: string
 
-permissions: {}
-
+# Serialize all release runs under a single stable global group. Never cancel
+# an in-progress release: a partially published release must run to completion
+# (or fail on its own) rather than be aborted mid-publish.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-main
   cancel-in-progress: false
+
+permissions:
+  contents: write # releases, tags
+  # Required by the reusable release-please.yml (pull-requests: write) so it
+  # can keep the release PR up to date. A caller's permissions block acts as
+  # a ceiling for any reusable workflow it invokes; omitting this would cap
+  # the callee at pull-requests: none and fail workflow validation.
+  pull-requests: write # release PRs
 
 env:
   GOWORK: 'off'
   GOTOOLCHAIN: local
 
 jobs:
+  # Run release-please (defined in its own workflow file) and read its
+  # outputs to learn whether a release was created and at which tag.
+  release-please:
+    # Only meaningful on a push: it opens/updates the release PR and creates
+    # the draft release when a release PR was merged. A workflow_dispatch is a
+    # replay of an already-created tag and must never run release-please again
+    # (its labels were flipped to `autorelease: tagged`, so a rerun would find
+    # nothing to release and just add noise/failure modes).
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release-please.yml
+    # Reusable workflows receive no caller secrets unless they are mapped
+    # explicitly. Forward only the single secret the callee
+    # (release-please.yml) needs — RELEASE_PLEASE_PAT — instead of
+    # `secrets: inherit`, which would expose every present and future
+    # repository secret to the callee. The callee job declares the
+    # main-only `release-automation` environment, so GitHub resolves this
+    # name to that environment's secret (the caller job cannot set
+    # `environment`). Do not also define it as a repository secret.
+    secrets:
+      RELEASE_PLEASE_PAT: ${{ secrets.RELEASE_PLEASE_PAT }}
+
   build:
-    if: github.repository == 'dingdayu/viya-cli' && github.ref_protected && !github.event.deleted
+    name: Build and smoke-test
     runs-on: ubuntu-24.04
+    needs: [release-please]
+    # Two ways in:
+    #   push              → only when release-please just created a release
+    #   workflow_dispatch → always (recovery replay for an existing tag)
+    # `!cancelled()` keeps this job evaluable when release-please was skipped
+    # (workflow_dispatch); without it, `needs` gating would skip it as well.
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.release-please.result == 'success' &&
+        needs.release-please.outputs.release_created == 'true'))
     permissions:
       contents: read
     outputs:
+      tag: ${{ steps.source.outputs.tag }}
       commit: ${{ steps.source.outputs.commit }}
       archive: ${{ steps.source.outputs.archive }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Single source of truth for TAG/VERSION so both trigger paths agree:
+      #   push              → release-please's outputs
+      #   workflow_dispatch → the operator-supplied tag input
+      - name: Resolve release metadata
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RP_TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+
+          tag="${INPUT_TAG:-${RP_TAG}}"
+          if [[ -z "${tag}" ]]; then
+            echo "::error::No tag to release: release-please created none and no workflow_dispatch input was given."
+            exit 1
+          fi
+          if [[ ! "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::Tag '${tag}' is not of the form v<major>.<minor>.<patch> (or v<major>.<minor>.<patch>-rc.<n>); refusing to release."
+            exit 1
+          fi
+
+          version="${tag#v}"
+          echo "TAG=${tag}" >> "$GITHUB_ENV"
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "Releasing ${tag} (version ${version}) via ${GITHUB_EVENT_NAME}."
+
+      - name: Checkout (at release commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # push: the commit this run pushed (which is exactly the commit
+          #   release-please tagged its draft release against). Pinned by SHA
+          #   rather than by tag so this stays correct even if tag creation
+          #   lags or fails.
+          # workflow_dispatch: the replayed tag, so the rebuild uses the
+          #   released commit and not whatever main happens to point at.
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Bind the protected tag to the reviewed source
+
+      # Bind the release tag to the reviewed source. release-please creates
+      # the tag immediately for its draft release (force-tag-creation in
+      # release-please-config.json), so this is a defensive, idempotent
+      # verification: the tag must exist on origin and resolve to the release
+      # commit, and the commit must be on main. An existing tag is never moved,
+      # deleted or force-pushed.
+      - name: Bind the release tag to the reviewed source
         id: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == "refs/tags/$GITHUB_REF_NAME" ]]
-          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
           commit=$(git rev-parse HEAD)
-          test "$commit" = "$(git rev-parse "$GITHUB_REF^{commit}")"
-          test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          git merge-base --is-ancestor "$commit" origin/main
-          grep -Fxq "## $GITHUB_REF_NAME" CHANGELOG.md
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "archive=viya-cli_${GITHUB_REF_NAME}_linux_amd64.tar.gz" >> "$GITHUB_OUTPUT"
+          ref="refs/tags/${TAG}"
+          refs=$(git ls-remote origin "${ref}" "${ref}^{}")
+          tag_commit=$(awk -v ref="${ref}" '
+            $2 == ref { tag = $1 }
+            $2 == ref "^{}" { peeled = $1 }
+            END { print (peeled ? peeled : tag) }
+          ' <<< "$refs")
+          if [[ -z "${tag_commit}" ]]; then
+            echo "::error::Tag ${TAG} does not exist on origin; release-please should have created it (force-tag-creation). Do not push a tag by hand; see docs/release.md."
+            exit 1
+          fi
+          if [[ "${tag_commit}" != "${commit}" ]]; then
+            echo "::error::Tag ${TAG} resolves to ${tag_commit}, not the release commit ${commit}; refusing to move or replace it."
+            exit 1
+          fi
+          git merge-base --is-ancestor "${commit}" origin/main
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "archive=viya-cli_${TAG}_linux_amd64.tar.gz" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
@@ -57,13 +183,14 @@ jobs:
           version: v2.18.0
           args: release --clean --skip=publish
         env:
-          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+          GORELEASER_CURRENT_TAG: ${{ steps.source.outputs.tag }}
           GOPROXY: https://proxy.golang.org
           GOSUMDB: sum.golang.org
       - name: Smoke test the release archive outside the checkout
-        run: bash scripts/smoke-archive.sh "dist/$ARCHIVE" "$GITHUB_REF_NAME" "$COMMIT"
+        run: bash scripts/smoke-archive.sh "dist/$ARCHIVE" "$TAG" "$COMMIT"
         env:
           ARCHIVE: ${{ steps.source.outputs.archive }}
+          TAG: ${{ steps.source.outputs.tag }}
           COMMIT: ${{ steps.source.outputs.commit }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -75,6 +202,7 @@ jobs:
           retention-days: 30
 
   sign:
+    name: Sign and verify
     needs: build
     runs-on: ubuntu-24.04
     environment: release-signing
@@ -91,7 +219,8 @@ jobs:
       - name: Sign the archive and test verification failures
         working-directory: assets
         env:
-          ARCHIVE: ${{ needs.build.outputs.archive }}
+          ARCHIVE: viya-cli_${{ needs.build.outputs.tag }}_linux_amd64.tar.gz
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -euo pipefail
           test "$(sha256sum -- "$ARCHIVE")" = "$(cat -- "$ARCHIVE.sha256")"
@@ -137,7 +266,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  draft:
+  publish:
+    name: Stage and publish release
     needs: [build, sign]
     runs-on: ubuntu-24.04
     permissions:
@@ -153,8 +283,14 @@ jobs:
       - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
         with:
           cosign-release: v3.0.5
-      - name: Stage and verify assets without publishing
-        run: bash scripts/stage-release.sh "$GITHUB_REF_NAME" "$COMMIT" assets
+      - name: Stage and verify the draft, then publish it
         env:
+          TAG: ${{ needs.build.outputs.tag }}
           COMMIT: ${{ needs.build.outputs.commit }}
           GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/stage-release.sh "$TAG" "$COMMIT" assets
+          gh release edit "$TAG" --repo dingdayu/viya-cli --draft=false
+          gh release view "$TAG" --repo dingdayu/viya-cli --json isDraft |
+            jq -e '.isDraft == false' >/dev/null

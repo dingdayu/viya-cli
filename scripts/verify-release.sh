@@ -8,9 +8,11 @@ commit="${3:?expected commit required}"
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
 test "$(basename -- "$archive")" = "viya-cli_${tag}_linux_amd64.tar.gz"
 
+# release-please drives the release workflow from pushes to main, so the
+# keyless signing certificate's workflow ref is refs/heads/main (not the tag).
 cosign verify-blob \
   --bundle "$archive.sigstore.json" \
-  --certificate-identity "https://github.com/dingdayu/viya-cli/.github/workflows/release.yml@refs/tags/$tag" \
+  --certificate-identity "https://github.com/dingdayu/viya-cli/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "$archive"
 
