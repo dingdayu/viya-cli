@@ -742,9 +742,9 @@ func collectBatchLog(ctx context.Context, client *viya.Client, fileSetID, jobID,
 		entry.Error = part.Error
 		return part, entry
 	}
-	relative, _ := filepath.Rel(artifactDir, target)
+	relative, _ := relativeWithinRoot(artifactDir, target)
 	entry.Status = deliverableCollected
-	entry.Path = filepath.ToSlash(relative)
+	entry.Path = relative
 	entry.Size = int(sink.size)
 	entry.SHA256 = hex.EncodeToString(sink.hasher.Sum(nil))
 	part.Status = evidenceComplete

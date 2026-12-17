@@ -161,9 +161,9 @@ func collectBatchDeliverables(ctx context.Context, client *viya.Client, fileSetI
 			bundle.Status = deliverableIncomplete
 			continue
 		}
-		relative, _ := filepath.Rel(artifactDir, target)
+		relative, _ := relativeWithinRoot(artifactDir, target)
 		entry.Status = deliverableCollected
-		entry.Path = filepath.ToSlash(relative)
+		entry.Path = relative
 		entry.Size = int(sink.size)
 		entry.SHA256 = hex.EncodeToString(sink.hasher.Sum(nil))
 		bundle.Files = append(bundle.Files, entry)

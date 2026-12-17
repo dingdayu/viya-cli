@@ -208,6 +208,34 @@ func resolveWithinRoot(root, path string) (string, error) {
 	return targetAbs, nil
 }
 
+// relativeWithinRoot returns target's slash-separated path relative to root.
+// Both paths are canonicalized first so Windows short paths or a symlinked
+// root do not produce a bogus traversal-style relative path.
+func relativeWithinRoot(root, target string) (string, error) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if evaluated, evalErr := filepath.EvalSymlinks(rootAbs); evalErr == nil {
+		rootAbs = evaluated
+	}
+	targetAbs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	if evaluatedParent, parentErr := filepath.EvalSymlinks(filepath.Dir(targetAbs)); parentErr == nil {
+		targetAbs = filepath.Join(evaluatedParent, filepath.Base(targetAbs))
+	}
+	relative, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil {
+		return "", err
+	}
+	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes the allowed directory %s", target, root)
+	}
+	return filepath.ToSlash(relative), nil
+}
+
 // artifactRunID returns the run identity of an artifact session, or an empty
 // string when no artifact directory was requested. It is shared by run, Batch,
 // Job Execution, and workflow results.

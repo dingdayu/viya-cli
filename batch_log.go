@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -452,9 +451,9 @@ func collectMappedPodLog(podPath string, manifest *project.Manifest, mounts proj
 		entry.Error = part.Error
 		return part, entry
 	}
-	relative, _ := filepath.Rel(artifactDir, target)
+	relative, _ := relativeWithinRoot(artifactDir, target)
 	entry.Status = deliverableCollected
-	entry.Path = filepath.ToSlash(relative)
+	entry.Path = relative
 	entry.Size = len(content)
 	entry.SHA256 = sha256HexBytes(content)
 	entry.Verification = "sha256-and-format"

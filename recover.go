@@ -731,9 +731,9 @@ func verifyRecoveredPlanOutput(recorded runRecordOutput, records []runRecordOutp
 		if err := writeFileExclusive(target, content, 0o600); err != nil {
 			return fail(err)
 		}
-		relative, _ := filepath.Rel(channel.artifactDir, target)
+		relative, _ := relativeWithinRoot(channel.artifactDir, target)
 		output.DeliveryStatus = "saved"
-		output.DeliveryPath = filepath.ToSlash(relative)
+		output.DeliveryPath = relative
 		output.RecoveredPath = output.DeliveryPath
 		return nil
 	}
