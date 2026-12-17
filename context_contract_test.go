@@ -6,40 +6,18 @@ import (
 	"testing"
 )
 
-func TestWorkflowContextSourceCrossPriorityMatrix(t *testing.T) {
-	cases := []struct {
-		name        string
-		projectID   string
-		projectName string
-		userID      string
-		userName    string
-		flagID      string
-		flagName    string
-		wantID      string
-		wantName    string
-	}{
-		{name: "flag id beats project name", projectName: "project-name", flagID: "cli-id", wantID: "cli-id", wantName: ""},
-		{name: "flag name beats project id", projectID: "project-id", flagName: "cli-name", wantID: "", wantName: "cli-name"},
-		{name: "project beats user", projectID: "project-id", projectName: "project-name", userID: "user-id", userName: "user-name", wantID: "project-id", wantName: "project-name"},
-		{name: "user fills missing id", userID: "user-id", projectName: "project-name", wantID: "user-id", wantName: "project-name"},
-		{name: "flag pair wins", projectID: "project-id", userID: "user-id", flagID: "cli-id", flagName: "cli-name", wantID: "cli-id", wantName: "cli-name"},
+func TestContextSourceRankTreatsPlanAsProject(t *testing.T) {
+	if contextSourceRank("plan") != contextSourceProject {
+		t.Fatalf("plan source rank = %d, want project rank %d", contextSourceRank("plan"), contextSourceProject)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			doc := workflowDocument{
-				Config: workflowProjectConfig{Defaults: workflowProjectDefaults{ContextID: tc.projectID, ContextName: tc.projectName}},
-				User:   workflowUserConfig{ContextID: tc.userID, ContextName: tc.userName},
-			}
-			cfg := cliConfig{ContextID: tc.flagID, ContextName: tc.flagName}
-			overrides := workflowFlagOverrides{contextID: tc.flagID != "", contextName: tc.flagName != ""}
-			id, name, err := resolveWorkflowContext(t.Context(), nil, cfg, doc, overrides)
-			if err != nil {
-				t.Fatalf("resolveWorkflowContext() error = %v", err)
-			}
-			if id != tc.wantID || name != tc.wantName {
-				t.Fatalf("got id=%q name=%q, want id=%q name=%q", id, name, tc.wantID, tc.wantName)
-			}
-		})
+	if contextSourceRank("project") != contextSourceProject {
+		t.Fatalf("project source rank = %d, want %d", contextSourceRank("project"), contextSourceProject)
+	}
+	if contextSourceRank("cli") <= contextSourceProject {
+		t.Fatal("explicit CLI source must outrank plan/project defaults")
+	}
+	if contextSourceRank("workflow") != contextSourceDiscovered {
+		t.Fatal("the removed workflow source must not keep project priority")
 	}
 }
 

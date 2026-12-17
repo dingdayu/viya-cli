@@ -11,7 +11,10 @@
 
 ## Official CLI cache
 
-- Human path: run the official `sas-viya auth login` in your own terminal.
+- Human path: use `sas-viya --profile clinical auth loginCode` in your own
+  terminal where browser authorization is supported, or use the deployment's
+  approved login method. Enter the code in the official CLI prompt, never in
+  Agent chat. Verify the same profile afterwards with `auth status --check`.
 - CI path: inject credentials from a managed secret store. Do not copy a
   developer cache into CI.
 - The CLI does not write, refresh, repair, or log out the official cache.
@@ -35,7 +38,9 @@ against the target version before relying on it in unattended automation.
 
 Endpoint and authentication are resolved as one group. The CLI refuses:
 
-- a profile token combined with a different explicit endpoint;
+- a profile token combined with a different explicit endpoint; the redacted
+  diagnostic keeps the actionable profile mismatch but omits raw endpoint URLs
+  (user info, credentials, query strings, and fragments) and sends no request;
 - a profile name that is missing from the cache;
 - ambiguous profiles selected by map order;
 - mixing an explicit endpoint with a lower-priority cached profile.
@@ -53,6 +58,16 @@ Enterprise TLS: pass `--ca-cert /path/to/ca.pem`. The CA applies to both the SAS
 Logon OAuth token request and Viya API calls. Verification stays enabled;
 `viya-cli` has no insecure-skip-verify option.
 
+`api` reuses the same profile/endpoint/OAuth/CA/timeout resolution and uses the
+same normalized base URL (including gateway path prefixes, with or without a
+trailing `/`) for both service and SAS Logon token requests. Service requests
+and token requests never follow redirects; the bearer token is injected only
+after the target passes the configured origin/path-prefix validation.
+Authentication failures exit 3 and do not print token values or OAuth response
+bodies. After an HTTP 401/403 response, a later body timeout, cancellation, or
+truncation still exits 3 and reports both the status and body read failure.
+Prefer `-X GET` for query examples because fields infer `POST`.
+
 ## Compute contexts
 
 Discover contexts without creating a session:
@@ -61,7 +76,7 @@ Discover contexts without creating a session:
 viya-cli compute contexts -o json
 ```
 
-Resolution priority is flags, then workflow project config, user config,
+Resolution priority is flags, then plan/project run defaults,
 environment, and profile. An explicit `--context-name` is never overridden by a
 lower-priority ID. If a name matches several contexts, the command fails and
 lists the candidates. If no selector is supplied and several contexts exist, it

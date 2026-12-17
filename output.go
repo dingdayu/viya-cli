@@ -115,26 +115,30 @@ func writeJSON(w io.Writer, value any) error {
 }
 
 func writeRunText(w io.Writer, result runResult) error {
-	if !result.OK {
-		if result.Error != "" {
-			if _, err := fmt.Fprintf(w, "error: %s\n", result.Error); err != nil {
-				return err
-			}
-		}
-	} else if result.Listing != "" {
-		if _, err := fmt.Fprint(w, result.Listing); err != nil {
+	if !result.OK && result.Error != "" {
+		if _, err := fmt.Fprintf(w, "error: %s\n", result.Error); err != nil {
 			return err
 		}
-		if !strings.HasSuffix(result.Listing, "\n") {
-			if _, err := fmt.Fprintln(w); err != nil {
-				return err
-			}
-		}
-	} else if result.Log != "" {
+	}
+
+	// Full output is present only when the caller requested --print-log or an
+	// artifact/JSON option; print it even on failure so a SAS error can be read
+	// without a second query.
+	if result.Log != "" {
 		if _, err := fmt.Fprint(w, result.Log); err != nil {
 			return err
 		}
 		if !strings.HasSuffix(result.Log, "\n") {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+		}
+	}
+	if result.Listing != "" {
+		if _, err := fmt.Fprint(w, result.Listing); err != nil {
+			return err
+		}
+		if !strings.HasSuffix(result.Listing, "\n") {
 			if _, err := fmt.Fprintln(w); err != nil {
 				return err
 			}
@@ -174,7 +178,15 @@ func writeRunText(w io.Writer, result runResult) error {
 			break
 		}
 		printedDiagnostics++
-		if _, err := fmt.Fprintf(w, "%s:%d: %s\n", diagnostic.Severity, diagnostic.Line, diagnostic.Message); err != nil {
+		line := diagnostic.LogLine
+		if line == 0 {
+			line = diagnostic.Line
+		}
+		if diagnostic.SourceFile != "" && diagnostic.SourceLine > 0 {
+			if _, err := fmt.Fprintf(w, "%s: %s:%d (log line %d): %s\n", diagnostic.Severity, diagnostic.SourceFile, diagnostic.SourceLine, line, diagnostic.Message); err != nil {
+				return err
+			}
+		} else if _, err := fmt.Fprintf(w, "%s (log line %d): %s\n", diagnostic.Severity, line, diagnostic.Message); err != nil {
 			return err
 		}
 	}

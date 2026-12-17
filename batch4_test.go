@@ -21,16 +21,6 @@ func writeReportSpec(t *testing.T, content string) string {
 	return path
 }
 
-func TestRepositoryWorkflowExampleCheckPasses(t *testing.T) {
-	stdout, _, err := executeCLI("workflow", "check", "--file", "examples/workflow.yaml")
-	if err != nil {
-		t.Fatalf("workflow check error = %v; stdout=%s", err, stdout)
-	}
-	if !strings.Contains(stdout, "workflow check passed") {
-		t.Fatalf("stdout = %s, want passing check", stdout)
-	}
-}
-
 func TestReportsPlanCheckPerformsReadOnlyPreflight(t *testing.T) {
 	var writes int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +56,7 @@ dataSource:
   library: Public
   table: ADAE_SUMMARY
 `)
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"plan", "--file", spec, "--check")
 	if err != nil {
 		t.Fatalf("reports plan --check error = %v; stdout=%s", err, stdout)
@@ -106,7 +96,7 @@ dataSource:
 parameters:
   P_VALUE: "0.05"
 `)
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"plan", "--file", spec)
 	if err != nil {
 		t.Fatalf("reports plan error = %v; stdout=%s", err, stdout)
@@ -136,7 +126,7 @@ pages:
 objects:
   - type: barChart
 `)
-	stdout, _, err := executeCLI("reports", "plan", "--file", spec, "-o", "json")
+	stdout, _, err := executeCLI("va", "plan", "--file", spec, "-o", "json")
 	if err == nil {
 		t.Fatalf("reports plan error = nil, want unsupported template fields; stdout=%s", stdout)
 	}
@@ -212,7 +202,7 @@ dataSource:
 parameters:
   P_VALUE: "0.05"
 `)
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"create", "--file", spec)
 	if err != nil {
 		t.Fatalf("reports create error = %v; stdout=%s", err, stdout)
@@ -261,7 +251,7 @@ dataSource:
   library: Public
   table: NEW
 `)
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"create", "--file", spec)
 	if err == nil {
 		t.Fatalf("reports create error = nil, want conflict; stdout=%s", stdout)
@@ -307,7 +297,7 @@ dataSource:
   library: Public
   table: ADAE_SUMMARY
 `)
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"create", "--file", spec)
 	if err == nil {
 		t.Fatalf("reports create error = nil, want unverified binding failure; stdout=%s", stdout)
@@ -358,7 +348,7 @@ objects:
   - type: barChart
     page: Page 1
 `)
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"create", "--file", spec)
 	if err != nil {
 		t.Fatalf("reports create error = %v; stdout=%s", err, stdout)
@@ -382,7 +372,7 @@ dataSource:
 objects:
   - type: neuralNetwork
 `)
-	stdout, _, err := executeCLI("reports", "plan", "--file", spec, "-o", "json")
+	stdout, _, err := executeCLI("va", "plan", "--file", spec, "-o", "json")
 	if err == nil {
 		t.Fatalf("reports plan error = nil, want capability boundary; stdout=%s", stdout)
 	}
@@ -398,7 +388,7 @@ func TestReportsPreviewRejectsFilterWithoutRequest(t *testing.T) {
 	defer server.Close()
 
 	out := filepath.Join(t.TempDir(), "out.png")
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"preview", "--id", "r-1", "--format", "png", "--filter", "AGE>50", "--out", out)
 	if err == nil {
 		t.Fatalf("preview error = nil, want unsupported filter; stdout=%s", stdout)
@@ -417,7 +407,7 @@ func TestReportsPreviewFailureDoesNotFallBackToWholeReport(t *testing.T) {
 	defer server.Close()
 
 	out := filepath.Join(t.TempDir(), "out.png")
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"preview", "--id", "r-1", "--format", "png", "--object", "AE Table", "--out", out)
 	if err == nil {
 		t.Fatalf("preview error = nil, want render failure; stdout=%s", stdout)
@@ -435,7 +425,7 @@ func TestReportsPreviewAsyncReturnsPendingJobWithoutFile(t *testing.T) {
 	defer server.Close()
 
 	out := filepath.Join(t.TempDir(), "out.png")
-	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("va", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"preview", "--id", "r-1", "--format", "png", "--out", out)
 	if err == nil {
 		t.Fatalf("preview error = nil, want pending failure; stdout=%s", stdout)

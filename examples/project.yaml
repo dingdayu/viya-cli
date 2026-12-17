@@ -1,0 +1,85 @@
+# Synthetic project manifest. It contains no study data, credentials, tenant
+# URL, or machine path. Map a storage name to this machine's SMB/NFS mount with
+# --mount or VIYA_CLI_STORAGE_MOUNTS at check/run time.
+kind: clinical-project
+version: 1
+name: synthetic-cm000-00000
+study:
+  protocol: SYN-001
+  sap:
+    document: sap/syn-001-excerpt.md
+    version: "1.0"
+    sections: ["5.1", "5.2"]
+  tflVersion: "1.0"
+storage:
+  - name: shared
+    serverRoot: /pubdata/project/cm000/00000/demo
+    description: Shared project root mounted by Studio Compute and Batch
+  - name: tfl
+    serverRoot: /pubdata/project/cm000/00000/demo/tfl
+    description: TFL delivery directory
+programs:
+  - name: prepare
+    storage: shared
+    path: sas/prepare.sas
+  - name: t-14-1-1
+    storage: shared
+    path: sas/table.sas
+  - name: t-14-1-2
+    storage: shared
+    path: sas/listing.sas
+  - name: qc
+    storage: shared
+    path: sas/qc.sas
+macros:
+  - name: setup
+    storage: shared
+    path: macros/setup.sas
+raw:
+  - name: demographics
+    storage: shared
+    path: raw/demographics_2026-01-01.xlsx
+    snapshot: "2026-01-01"
+    format: xlsx
+  - name: visits
+    storage: shared
+    path: raw/visits_2026-01-01.csv
+    snapshot: "2026-01-01"
+    format: csv
+tfl:
+  - number: "14.1.1"
+    title: Subject disposition
+    shell: shells/t-14-1-1.md
+    program: t-14-1-1
+  - number: "14.1.2"
+    title: Visit summary
+    shell: shells/t-14-1-2.md
+    program: t-14-1-2
+outputs:
+  - name: t-14-1-1
+    storage: tfl
+    path: out/t-14-1-1.pdf
+    format: pdf
+  - name: t-14-1-1-cells
+    storage: tfl
+    path: out/t-14-1-1.cells.csv
+    format: csv
+  - name: t-14-1-2
+    storage: tfl
+    path: out/t-14-1-2.rtf
+    format: rtf
+  - name: t-14-1-2-cells
+    storage: tfl
+    path: out/t-14-1-2.cells.csv
+    format: csv
+runs:
+  compute:
+    contextName: SAS Job Execution compute context
+    qc: errors
+  batch:
+    contextName: SAS Job Execution compute context
+    qc: errors
+review:
+  required: true
+  independent: true
+  denominatorSource: raw/visits_2026-01-01.csv

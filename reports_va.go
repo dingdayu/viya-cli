@@ -134,8 +134,8 @@ func newReportsPlanCommand(ioStreams cliIO, opts *reportsOptions) *cobra.Command
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "plan",
-		Short: "Parse and validate a dashboard spec; optionally run a read-only remote preflight",
-		Long: `Parse the local dashboard spec and print the planned operations. By default
+		Short: "Parse and validate a Visual Analytics report spec; optionally run a read-only remote preflight",
+		Long: `Parse the local report spec and print the planned operations. By default
 this command is an offline syntax/schema plan and makes no HTTP requests.
 
 With --check, it also performs a bounded read-only preflight: the template must
@@ -191,7 +191,7 @@ never creates or updates a report.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&file, "file", "", "Dashboard spec in JSON or YAML")
+	cmd.Flags().StringVar(&file, "file", "", "Visual Analytics report spec in JSON or YAML")
 	cmd.Flags().BoolVar(&check, "check", false, "Run a bounded read-only remote preflight (template, folder, original binding, CAS table)")
 	return cmd
 }
@@ -201,7 +201,7 @@ func newReportsCreateCommand(ioStreams cliIO, opts *reportsOptions) *cobra.Comma
 	var artifactDir string
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create a dashboard from an approved template or a limited from-scratch spec",
+		Short: "Create a Visual Analytics report from an approved template or a limited from-scratch spec",
 		Long: `Create a new Visual Analytics report.
 
 Template mode derives the approved report with resultNameConflict=abort. When a
@@ -209,7 +209,7 @@ data source replacement is requested, the spec must also declare
 originalDataSource; the CLI applies changeData and setParameterValue in the same
 report-operation request, so the target folder never exposes a copy that still
 points at the template source. The new report is then read back and verified from
-structured metadata and content. The command does not claim a dashboard is
+structured metadata and content. The command does not claim a report is
 "verified usable" when the actual data source, parameters, folder, report ID, or
 preview cannot be confirmed.`,
 		Args: cobra.NoArgs,
@@ -279,7 +279,7 @@ preview cannot be confirmed.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&file, "file", "", "Dashboard spec in JSON or YAML")
+	cmd.Flags().StringVar(&file, "file", "", "Visual Analytics report spec in JSON or YAML")
 	cmd.Flags().StringVar(&artifactDir, "artifact-dir", "", "Optional new run directory for the plan, result, and manifest")
 	return cmd
 }
@@ -294,7 +294,7 @@ func newReportsPreviewCommand(ioStreams cliIO, opts *reportsOptions) *cobra.Comm
 	var filter string
 	cmd := &cobra.Command{
 		Use:   "preview",
-		Short: "Render a dashboard or report object to PNG or PDF",
+		Short: "Render a Visual Analytics report or report object to PNG or PDF",
 		Long: `Render a Visual Analytics report to PNG or PDF.
 
 A requested object is passed as reportObject. If the deployment cannot render
@@ -353,7 +353,7 @@ Filters are not supported by this command and are rejected rather than ignored.`
 					result.JobID = pending.JobID
 					result.Resume = &resumeInfo{JobID: pending.JobID, ExportJobURL: pending.Location}
 					result.ErrorCode = "preview.pending"
-					result.Error = "the export is asynchronous; no image was downloaded and the dashboard is not verified. Poll the returned job location on the target Viya version or rerun preview after it finishes"
+					result.Error = "the export is asynchronous; no image was downloaded and the report is not verified. Poll the returned job location on the target Viya version or rerun preview after it finishes"
 					return writeReportPreviewResult(ioStreams, cfg.Output, result)
 				}
 				return fail("preview.failed", err)
@@ -578,7 +578,7 @@ func createReportFromSpec(ctx context.Context, client *viya.Client, spec reportS
 		result.ReportID = created.ID
 	}
 	if result.ReportID == "" {
-		result.Error = "report service did not return a result report ID; refusing to claim a dashboard was created"
+		result.Error = "report service did not return a result report ID; refusing to claim a report was created"
 		result.ErrorCode = "report.create_failed"
 		result.Phase = "create"
 		result.CreationStatus = "unknown"
@@ -599,7 +599,7 @@ func createReportFromSpec(ctx context.Context, client *viya.Client, spec reportS
 		result.ErrorCode = "report.verification_failed"
 		result.Phase = "verify"
 		result.Partial = true
-		result.Recovery = fmt.Sprintf("report %s exists but its binding is unverified. Read it with `viya-cli reports get --id %s`; delete it only after review, then rerun with a corrected spec. This CLI did not retry or overwrite it.", result.ReportID, result.ReportID)
+		result.Recovery = fmt.Sprintf("report %s exists but its binding is unverified. Read it with `viya-cli va get --id %s`; delete it only after review, then rerun with a corrected spec. This CLI did not retry or overwrite it.", result.ReportID, result.ReportID)
 		return result
 	}
 	result.Verified = true
@@ -1033,7 +1033,7 @@ func writeReportPreviewResult(ioStreams cliIO, output string, result reportPrevi
 		fmt.Fprintf(ioStreams.stdout, "rendered report %s %s to %s (%d bytes)\n", result.ReportID, result.Format, result.OutPath, result.Bytes)
 	} else if result.Status == "pending" {
 		fmt.Fprintf(ioStreams.stdout, "preview pending: job %s at %s\n", result.JobID, result.JobLocation)
-		fmt.Fprintln(ioStreams.stdout, "no image was downloaded; the dashboard is not verified")
+		fmt.Fprintln(ioStreams.stdout, "no image was downloaded; the report is not verified")
 	} else {
 		fmt.Fprintf(ioStreams.stdout, "error: %s\n", result.Error)
 	}

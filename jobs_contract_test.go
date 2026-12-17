@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,7 +24,7 @@ func TestJobsExecuteMissingJobIDIsNotAccepted(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("jobs", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("job", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"execute", "--request-id", "req-1")
 	if err == nil {
 		t.Fatalf("jobs execute error = nil, want missing job ID failure; stdout=%s", stdout)
@@ -52,8 +54,9 @@ func TestJobsExecuteWaitTimeoutIsNotAccepted(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("jobs", "--base-url", server.URL, "--access-token", "t", "--timeout", "80ms", "-o", "json",
-		"execute", "--request-id", "req-1", "--poll-interval", "10ms")
+	artifactDir := t.TempDir()
+	stdout, _, err := executeCLI("job", "--base-url", server.URL, "--access-token", "t", "--timeout", "80ms", "-o", "json",
+		"execute", "--request-id", "req-1", "--poll-interval", "10ms", "--artifact-dir", artifactDir)
 	if err == nil {
 		t.Fatalf("jobs execute error = nil, want wait timeout; stdout=%s", stdout)
 	}
@@ -63,6 +66,13 @@ func TestJobsExecuteWaitTimeoutIsNotAccepted(t *testing.T) {
 	}
 	if result.OK || result.Status == statusAccepted || result.JobID != "job-1" || result.ErrorCode != "execute.wait_failed" {
 		t.Fatalf("result = %#v, want wait failure with preserved job ID", result)
+	}
+	if !result.Accepted {
+		t.Fatalf("result = %#v, want accepted true once a remote job ID exists", result)
+	}
+	checkpoint, err := os.ReadFile(filepath.Join(artifactDir, "checkpoints", "submitted-job.json"))
+	if err != nil || !strings.Contains(string(checkpoint), "job-1") || !strings.Contains(string(checkpoint), "req-1") {
+		t.Fatalf("submission checkpoint = %q err=%v", checkpoint, err)
 	}
 	if result.Status != statusTimedOut {
 		t.Fatalf("status = %q, want timedOut", result.Status)
@@ -86,7 +96,7 @@ func TestJobsExecuteRequestVersionMismatchIsNotVerified(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("jobs", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("job", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"execute", "--request-id", "req-1")
 	if err == nil {
 		t.Fatalf("jobs execute error = nil, want version mismatch; stdout=%s", stdout)
@@ -119,7 +129,7 @@ func TestJobsExecuteWithoutRequestSnapshotMarksMetadataSource(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("jobs", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+	stdout, _, err := executeCLI("job", "--base-url", server.URL, "--access-token", "t", "-o", "json",
 		"execute", "--request-id", "req-1", "--poll-interval", "10ms")
 	if err != nil {
 		t.Fatalf("jobs execute error = %v; stdout=%s", err, stdout)

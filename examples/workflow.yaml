@@ -1,20 +1,86 @@
 # yaml-language-server: $schema=../workflow.schema.json
+# Single-file synthetic clinical delivery workflow. It needs no separate
+# project.yaml or plan.yaml. Client mount mappings stay outside this shared file;
+# map the declared SAS root on the command line, for example:
+#   viya-cli workflow check --file examples/workflow.yaml --mount root=/mnt/sas/demo
+kind: sas-workflow
 version: 1
-name: daily-quality-check
+name: synthetic-single-file-delivery
+study:
+  protocol: SYN-001
+  sapVersion: "1.0"
+  tflVersion: "1.0"
+  denominatorSource: raw/demographics_2026-01-01.xlsx
+root: /pubdata/project/cm000/00000/demo
 maxParallel: 2
 defaults:
-  contextName: SAS Job Execution compute context
-  includeOutput: true
+  qc: errors
+inputs:
+  - name: raw_demographics
+    path: raw/demographics_2026-01-01.xlsx
+    snapshot: "2026-01-01"
+    format: xlsx
+  - name: raw_visits
+    path: raw/visits_2026-01-01.csv
+    snapshot: "2026-01-01"
+    format: csv
 steps:
-  - name: prepare-inputs
-    file: sas/prepare.sas
-    log: logs/prepare.log
-  - - name: profile-customers
-      work: sas/profile_customers.sas
-      log: logs/profile-customers.log
-    - name: profile-orders
-      work: sas/profile_orders.sas
-      log: logs/profile-orders.log
-  - name: publish-summary
-    file: sas/publish_summary.sas
-    listing: output/summary.lst
+  - id: prepare
+    name: Prepare synthetic analysis data from the declared raw snapshots
+    program: sas/prepare.sas
+    outputs:
+      - name: analysis
+        path: work/analysis.csv
+        role: intermediate
+        verify: reference
+  - id: table
+    name: Subject disposition table
+    program: sas/table.sas
+    inputs:
+      - name: analysis
+        from: prepare.analysis
+    outputs:
+      - name: t-14-1-1
+        path: tfl/t-14-1-1.pdf
+        verify: bytes
+        deliver: local
+      - name: t-14-1-1-cells
+        path: tfl/t-14-1-1.cells.csv
+        verify: bytes
+  - id: listing
+    name: Visit summary listing
+    program: sas/listing.sas
+    inputs:
+      - name: analysis
+        from: prepare.analysis
+    outputs:
+      - name: t-14-1-2
+        path: tfl/t-14-1-2.rtf
+        verify: bytes
+        deliver: local
+      - name: t-14-1-2-cells
+        path: tfl/t-14-1-2.cells.csv
+        verify: bytes
+  - id: qc
+    name: Independent denominator and cell check
+    program: sas/qc.sas
+    depends: [table, listing]
+    inputs:
+      - name: table
+        from: table.t-14-1-1
+      - name: listing
+        from: listing.t-14-1-2
+      - name: table_cells
+        from: table.t-14-1-1-cells
+      - name: listing_cells
+        from: listing.t-14-1-2-cells
+    outputs:
+      - name: qc-result
+        path: tfl/qc-result.csv
+        verify: bytes
+        deliver: local
+acceptance:
+  required:
+    - table.t-14-1-1
+    - listing.t-14-1-2
+    - qc.qc-result

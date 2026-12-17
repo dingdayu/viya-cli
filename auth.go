@@ -295,6 +295,8 @@ func loadCAConfig(path string) (*tls.Config, error) {
 
 type authStatusResult struct {
 	OK                bool     `json:"ok"`
+	Reason            string   `json:"reason,omitempty"`
+	NextStep          string   `json:"nextStep,omitempty"`
 	ConfigParseable   bool     `json:"configParseable"`
 	Ready             bool     `json:"ready"`
 	RemoteVerified    bool     `json:"remoteVerified"`
@@ -353,6 +355,57 @@ func authReadinessError(resolved cliConfig) error {
 	return nil
 }
 
+// authStatusGuidance classifies readiness failures into a machine-readable
+// reason and next step so an Agent can hand off only the required action.
+func authStatusGuidance(resolved cliConfig) (string, string) {
+	if strings.TrimSpace(resolved.BaseURL) == "" {
+		return "missing_endpoint", "pass --base-url or set VIYA_BASE_URL for the confirmed environment, or complete an official sas-viya profile login"
+	}
+	if _, err := viya.ParseURL(resolved.BaseURL); err != nil {
+		return "invalid_endpoint", "correct the endpoint URL for the confirmed environment"
+	}
+	if _, err := loadCAConfig(resolved.CAFile); err != nil {
+		return "invalid_ca", "provide a readable PEM CA bundle with --ca-cert; TLS verification cannot be disabled"
+	}
+	if resolved.TokenExpired {
+		return "token_expired", "ask the user to renew the login in their terminal (sas-viya --profile <profile> auth loginCode) or refresh managed CI credentials"
+	}
+	if resolved.AuthMethod == "" {
+		return "missing_credentials", "ask the user to run the official sas-viya login for the confirmed profile, or inject VIYA_ACCESS_TOKEN or deployment-approved client credentials from a managed secret store"
+	}
+	switch resolved.AuthMethod {
+	case "access-token", "official-cache", "legacy-cache":
+		if resolved.AccessToken == "" {
+			return "missing_token", "renew the selected authentication source; do not paste tokens into chat"
+		}
+	case "client-credentials":
+		if resolved.ClientSecret == "" {
+			return "missing_credentials", "inject the approved client secret from a managed secret store"
+		}
+	case "password":
+		if resolved.Username == "" || resolved.Password == "" {
+			return "missing_credentials", "inject the approved username/password pair from a managed secret store"
+		}
+	}
+	return "", ""
+}
+
+func remoteCheckGuidance(err error) (string, string) {
+	var apiErr *viya.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case 401:
+			return "unauthorized", "ask the user to complete the official sas-viya login again for this profile, or renew the injected token, then re-run auth status --check"
+		case 403:
+			return "forbidden", "the identity is authenticated but lacks permission; confirm the required Viya authorization with the user instead of retrying or switching profiles"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout", "confirm network reachability and endpoint/CA settings, then retry the bounded check with the same confirmed profile"
+	}
+	return "check_failed", "inspect the redacted error and endpoint/CA settings; do not switch profiles or retry with other credentials automatically"
+}
+
 func newAuthCommand(ioStreams cliIO) *cobra.Command {
 	opts := &authOptions{cfg: cliConfig{Timeout: 20 * time.Second}}
 	cmd := &cobra.Command{
@@ -387,6 +440,8 @@ inside ~/.sas is accepted read-only; it is not an SSO or refresh-token feature.`
 				return writeAuthStatus(ioStreams, cfg.Output, authStatusResult{
 					ConfigDir:       resolved.SASConfigDir,
 					ConfigParseable: false,
+					Reason:          "config_error",
+					NextStep:        "repair the official sas-viya cache or pass an explicit profile/--sas-config-dir; do not paste credentials into chat",
 					Warnings:        warnings,
 					Error:           err.Error(),
 				}, exitCodeFor("auth"))
@@ -415,6 +470,7 @@ inside ~/.sas is accepted read-only; it is not an SSO or refresh-token feature.`
 				result.Ready = false
 				result.OK = false
 				result.Error = readinessErr.Error()
+				result.Reason, result.NextStep = authStatusGuidance(resolved)
 			} else {
 				result.Ready = true
 				result.OK = true
@@ -431,16 +487,19 @@ inside ~/.sas is accepted read-only; it is not an SSO or refresh-token feature.`
 						result.OK = false
 						result.CheckStatus = "failed"
 						result.Error = caErr.Error()
+						result.Reason, result.NextStep = "invalid_ca", "provide a readable PEM CA bundle with --ca-cert; TLS verification cannot be disabled"
 					case providerErr != nil:
 						result.OK = false
 						result.CheckStatus = "failed"
 						result.Error = providerErr.Error()
+						result.Reason, result.NextStep = "credentials_rejected", "renew the configured credentials from the approved source; do not switch profiles automatically"
 					default:
 						baseURL, parseErr := viya.ParseURL(resolved.BaseURL)
 						if parseErr != nil {
 							result.OK = false
 							result.CheckStatus = "failed"
 							result.Error = parseErr.Error()
+							result.Reason, result.NextStep = "invalid_endpoint", "correct the endpoint URL for the confirmed environment"
 							break
 						}
 						options := []viya.Option{baseURL, viya.WithTokenProvider(provider)}
@@ -452,6 +511,7 @@ inside ~/.sas is accepted read-only; it is not an SSO or refresh-token feature.`
 							result.OK = false
 							result.CheckStatus = "failed"
 							result.Error = clientErr.Error()
+							result.Reason, result.NextStep = remoteCheckGuidance(clientErr)
 							break
 						}
 						timeout := resolved.Timeout
@@ -465,6 +525,7 @@ inside ~/.sas is accepted read-only; it is not an SSO or refresh-token feature.`
 							result.OK = false
 							result.CheckStatus = "failed"
 							result.Error = readableAuthError(callErr)
+							result.Reason, result.NextStep = remoteCheckGuidance(callErr)
 							break
 						}
 						result.RemoteVerified = true
@@ -519,6 +580,12 @@ func writeAuthStatus(ioStreams cliIO, output string, result authStatusResult, co
 		}
 		if result.Checked && result.RemoteVerified {
 			fmt.Fprintf(w, "identity: %s (%s)\n", result.CheckIdentityName, result.CheckIdentity)
+		}
+		if result.Reason != "" {
+			fmt.Fprintf(w, "reason: %s\n", result.Reason)
+		}
+		if result.NextStep != "" {
+			fmt.Fprintf(w, "next: %s\n", result.NextStep)
 		}
 		for _, warning := range result.Warnings {
 			fmt.Fprintf(w, "warning: %s\n", warning)

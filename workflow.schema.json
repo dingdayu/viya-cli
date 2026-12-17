@@ -1,164 +1,299 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dingdayu/viya-cli/main/workflow.schema.json",
-  "title": "viya-cli workflow",
-  "description": "Project-level workflow plan for viya-cli workflow run. Top-level steps run serially; one nested array or one parallel object runs its child work items in parallel.",
+  "title": "viya-cli single-file SAS workflow",
+  "description": "Version 1 single-file SAS workflow. Steps have SAS-safe IDs; dependencies come only from depends conditions and inputs.from producer references. IDs are case-insensitively unique and must keep generated VIYA_STEP_* status bindings within SAS name limits. No directory scanning, loops, arbitrary expressions, templates, or automatic retries.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["steps"],
+  "required": [
+    "kind",
+    "version",
+    "name",
+    "steps"
+  ],
   "properties": {
     "$schema": {
-      "type": "string",
-      "description": "Optional editor hint pointing at this schema."
+      "type": "string"
+    },
+    "kind": {
+      "const": "sas-workflow"
     },
     "version": {
-      "type": "integer",
-      "enum": [1],
-      "default": 1
+      "const": 1
     },
     "name": {
       "type": "string",
-      "description": "Human-friendly workflow name and Compute session name."
+      "minLength": 1
+    },
+    "study": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "type": "string"
+        },
+        "sapVersion": {
+          "type": "string"
+        },
+        "tflVersion": {
+          "type": "string"
+        },
+        "denominatorSource": {
+          "type": "string"
+        }
+      }
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "Optional clean absolute SAS-side root. Relative input/output/sasPath paths resolve under this root. Client mount mappings remain machine-local CLI configuration."
     },
     "maxParallel": {
       "type": "integer",
       "minimum": 1,
-      "description": "Default maximum number of parallel work items to run inside a parallel group."
-    },
-    "sessionMode": {
-      "$ref": "#/$defs/sessionMode",
-      "description": "Compute session strategy. auto shares one session for serial steps and isolates each parallel branch; shared forces everything into one session and serializes parallel groups; isolated gives every step its own session."
-    },
-    "contextId": {
-      "type": "string",
-      "description": "Default Compute context ID for this project workflow."
-    },
-    "contextName": {
-      "type": "string",
-      "description": "Default Compute context name for this project workflow."
-    },
-    "includeOutput": {
-      "type": "boolean",
-      "description": "Whether to retrieve Compute log/listing text for work items."
-    },
-    "keepSession": {
-      "type": "boolean",
-      "description": "Keep every Compute session created by the workflow."
-    },
-    "outputs": {
-      "type": "array",
-      "items": { "type": "string" },
-      "description": "Expected remote SAS output file names. Declared here for traceability; Compute/workflow collection is currently reported as unsupported and must be verified on the target deployment. Prefer batch --expect-file when files are produced by a Batch job."
+      "default": 1
     },
     "defaults": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "contextId": { "type": "string" },
-        "contextName": { "type": "string" },
-        "sessionMode": { "$ref": "#/$defs/sessionMode" },
-        "includeOutput": { "type": "boolean" },
-        "keepSession": { "type": "boolean" }
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "maxLength": 21
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          }
+        }
       }
     },
     "steps": {
       "type": "array",
       "minItems": 1,
       "items": {
-        "oneOf": [
-          { "$ref": "#/$defs/work" },
-          {
-            "type": "array",
-            "minItems": 1,
-            "items": { "$ref": "#/$defs/work" }
-          },
-          { "$ref": "#/$defs/parallelGroup" }
-        ]
+        "$ref": "#/$defs/step"
       }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[^\\s]+$"
+          },
+          "description": "Required named outputs as step.output references for overall delivery acceptance. Explicit items are never silently dropped; --target narrows the effective list only as shown by check/run/record."
+        }
+      },
+      "description": "Required named outputs for overall delivery acceptance. A required output must have trusted verified existence/bytes evidence; outputs of a condition branch that was not triggered are missing if explicitly required. Without acceptance.required, non-intermediate outputs of selected steps are the default acceptance set, excluding condition branches not triggered by design."
     }
   },
   "$defs": {
-    "sessionMode": {
+    "qc": {
       "type": "string",
-      "enum": ["auto", "shared", "isolated"]
+      "enum": [
+        "off",
+        "errors",
+        "warnings",
+        "strict"
+      ]
     },
-    "work": {
+    "program": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "file"
+              ]
+            },
+            {
+              "required": [
+                "sasPath"
+              ]
+            }
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sasPath": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "stepInput": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [
-        { "required": ["file"] },
-        { "required": ["work"] },
-        { "required": ["code"] }
+      "required": [
+        "name"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "required": [
+            "path"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 21
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[^\\s]+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "stepOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "deliverable",
+            "intermediate"
+          ]
+        },
+        "verify": {
+          "type": "string",
+          "enum": [
+            "bytes",
+            "reference"
+          ]
+        },
+        "allocation": {
+          "type": "string",
+          "enum": [
+            "run",
+            "fixed"
+          ]
+        },
+        "deliver": {
+          "type": "string",
+          "enum": [
+            "local"
+          ]
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "program"
       ],
       "properties": {
         "id": {
           "type": "string",
-          "description": "Optional stable identifier. Used as the name when name is absent."
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "SAS-safe step ID (no dots or separators), case-insensitively unique; generated VIYA_STEP_<ID>_EXECUTION/_GATE/_ARTIFACTS macro names must be valid SAS names (maximum 32 characters, so ID length is at most 12).",
+          "maxLength": 12
         },
         "name": {
-          "type": "string",
-          "description": "Human-friendly work item name and Compute job name."
+          "type": "string"
         },
-        "file": {
-          "type": "string",
-          "description": "SAS file path relative to the workflow file directory."
+        "program": {
+          "$ref": "#/$defs/program"
         },
-        "work": {
-          "type": "string",
-          "description": "Alias for file, useful for compact workflow files."
+        "depends": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.(Succeeded|Failed))?$"
+          },
+          "description": "AND conditions: step (succeeded), step.Succeeded, or step.Failed. No OR or arbitrary expressions."
         },
-        "path": {
-          "type": "string",
-          "description": "Alias for file."
-        },
-        "code": {
-          "type": "string",
-          "description": "Inline SAS code to prepend before the file body, or to run by itself when no file is set."
-        },
-        "log": {
-          "type": "string",
-          "description": "Optional path for saving this job's Compute log text. workflow check and run require the resolved path to stay inside the workflow directory."
-        },
-        "listing": {
-          "type": "string",
-          "description": "Optional path for saving this job's listing text. workflow check and run require the resolved path to stay inside the workflow directory."
-        },
-        "sessionMode": {
-          "$ref": "#/$defs/sessionMode",
-          "description": "Serial-step session override. Do not set it on work items inside a parallel group; set sessionMode on the group instead."
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stepInput"
+          }
         },
         "variables": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
-          "description": "Non-secret string variables passed to Compute job variables and SAS macro variables."
-        }
-      }
-    },
-    "parallelGroup": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["parallel"],
-      "properties": {
-        "parallel": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["steps"],
-          "properties": {
-            "steps": {
-              "type": "array",
-              "minItems": 1,
-              "items": { "$ref": "#/$defs/work" }
-            },
-            "maxParallel": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Maximum concurrent work items for this group. Ignored when sessionMode is shared."
-            },
-            "sessionMode": {
-              "$ref": "#/$defs/sessionMode",
-              "description": "Session strategy for this group. shared requires maxParallel 1."
-            }
+          "additionalProperties": {
+            "type": "string"
           }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stepOutput"
+          }
+        },
+        "qc": {
+          "$ref": "#/$defs/qc"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

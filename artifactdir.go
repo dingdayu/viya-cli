@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,6 +108,39 @@ func writeFileExclusive(path string, content []byte, perm os.FileMode) error {
 	return nil
 }
 
+// writeRunCheckpoint persists a small record as soon as a remote ID is known.
+// It is intentionally separate from the final manifest so a crash or timeout
+// cannot lose the only copy of a submitted job ID.
+func writeRunCheckpoint(dir, name string, value any) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	checkpointDir := filepath.Join(dir, "checkpoints")
+	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
+		return err
+	}
+	content, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(checkpointDir, sanitizeCheckpointName(name)+".json"), content, 0o600)
+}
+
+func sanitizeCheckpointName(name string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			return r
+		default:
+			return '-'
+		}
+	}, name)
+	if cleaned == "" {
+		return "checkpoint"
+	}
+	return cleaned
+}
+
 // writeFileAtomic replaces a file by writing a temporary file in the same
 // directory and renaming it. A failed write leaves the previous file intact.
 func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
@@ -138,8 +172,8 @@ func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
 }
 
 // resolveWithinRoot resolves path relative to root and rejects any result that
-// escapes the root. It is used for workflow outputs and log/list destinations;
-// CLI flags must not write outside the workflow or artifact boundary.
+// escapes the root. It is used for plan outputs and log/list destinations; CLI
+// flags must not write outside the plan or artifact boundary.
 func resolveWithinRoot(root, path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("output path is empty")
@@ -172,4 +206,42 @@ func resolveWithinRoot(root, path string) (string, error) {
 		return "", fmt.Errorf("output path %q escapes the allowed directory %s", path, rootAbs)
 	}
 	return targetAbs, nil
+}
+
+// relativeWithinRoot returns target's slash-separated path relative to root.
+// Both paths are canonicalized first so Windows short paths or a symlinked
+// root do not produce a bogus traversal-style relative path.
+func relativeWithinRoot(root, target string) (string, error) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if evaluated, evalErr := filepath.EvalSymlinks(rootAbs); evalErr == nil {
+		rootAbs = evaluated
+	}
+	targetAbs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	if evaluatedParent, parentErr := filepath.EvalSymlinks(filepath.Dir(targetAbs)); parentErr == nil {
+		targetAbs = filepath.Join(evaluatedParent, filepath.Base(targetAbs))
+	}
+	relative, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil {
+		return "", err
+	}
+	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes the allowed directory %s", target, root)
+	}
+	return filepath.ToSlash(relative), nil
+}
+
+// artifactRunID returns the run identity of an artifact session, or an empty
+// string when no artifact directory was requested. It is shared by run, Batch,
+// Job Execution, and workflow results.
+func artifactRunID(artifact *artifactSession) string {
+	if artifact == nil {
+		return ""
+	}
+	return artifact.RunID
 }

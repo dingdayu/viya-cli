@@ -1,14 +1,56 @@
 # Contributing
 
-Keep changes focused and add regressions for changes to command behavior,
-evidence, diagnostics, or recovery. Use synthetic fixtures and HTTP mocks for
-normal tests. See [SKILLS.md](SKILLS.md) for the CLI contracts and
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
+Start with the [README](README.md) for user behavior, [AGENTS.md](AGENTS.md)
+for the repository map and coding instructions, and the
+[Code of Conduct](CODE_OF_CONDUCT.md) for community expectations.
 
-1. Format with `gofmt -w .` and tidy with `GOWORK=off go mod tidy`.
-2. Run `bash scripts/check.sh` and `git diff --check`.
-3. Describe user-visible changes for the maintainers to record in
-   [CHANGELOG.md](CHANGELOG.md). See the [release runbook](docs/release.md).
+## Build and test locally
+
+Clone the repository (or your fork) and run the commands from its root. Go
+1.26 is the module minimum; CI uses the toolchain pinned in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml). No Viya account is needed
+for local tests.
+
+```bash
+git clone https://github.com/dingdayu/viya-cli.git
+cd viya-cli
+GOWORK=off go build -mod=readonly .
+bash scripts/check.sh
+git diff --check
+```
+
+The CI script uses Bash and `jq` and checks formatting, the released SDK and
+module state, vet, and tests with race detection and coverage. On Windows
+without Bash, set `$env:GOWORK = 'off'` in PowerShell and run
+`go build -mod=readonly .`, `go vet ./...`, and `go test ./...`. The Linux CI
+check is still required for a PR. Format only the Go files you changed; update
+module dependencies only when the change needs it.
+
+Use synthetic SAS code, temporary directories, and `httptest` for remote API
+responses. For a changed command contract, test what the caller observes:
+stdout/stderr, JSON, exit code, recorded IDs, files written, and whether a
+submission was made. When changing auth, QC, evidence, or recovery, include
+the failure or interruption case as well as success. The existing
+`binary_regressions_test.go` and `*_contract_test.go` show the patterns.
+
+Report Linux mock tests, native Windows runs, and live Viya checks separately.
+A mock cannot validate a site's permissions, API media types, or mounted
+paths. Any live check needs an explicitly approved target and scope; use the
+[verification matrix](README.md#target-environment-verification-matrix).
+
+## Report an issue or open a PR
+
+- Search [existing issues](https://github.com/dingdayu/viya-cli/issues) first.
+  For a new issue, include CLI version, OS and architecture, a sanitized
+  command, expected and observed behavior, exit code, and relevant `errorCode`
+  or `phase` if present. Use synthetic input and a small redacted excerpt;
+  leave out actual tenant URLs, credentials, patient data, and production logs.
+- Open a focused PR with the motivation, user-visible behavior, verification
+  commands and results, and any target-environment checks still needed.
+  Update the relevant schema, tests, examples, both READMEs, and embedded
+  Skill/reference whenever their documented contract changes.
+- Describe release-note-worthy changes for [CHANGELOG.md](CHANGELOG.md).
+  Maintainers manage tags and publishing through the [release runbook](docs/release.md).
 
 ## Source and attribution
 

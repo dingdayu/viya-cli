@@ -205,3 +205,10 @@ func TestAuthStatusLegacyTokenDoesNotBorrowOfficialExpiry(t *testing.T) {
 		t.Fatalf("result = %#v, want legacy token without borrowed official expiry", result)
 	}
 }
+
+func TestAuthStatusReportsReasonAndNextStep(t *testing.T) {
+	_, stdout, err := authStatusJSON(t, "--no-official-cache")
+	if err == nil || !strings.Contains(stdout, `"reason": "missing_endpoint"`) || !strings.Contains(stdout, `"nextStep"`) {
+		t.Fatalf("missing auth status error=%v stdout=%s, want machine-readable reason and next step", err, stdout)
+	}
+}

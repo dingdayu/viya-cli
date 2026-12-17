@@ -57,7 +57,7 @@ expected prerelease flag in the draft. With explicit publication approval,
 publish the existing draft using `gh release edit "$tag" --repo
 dingdayu/viya-cli --draft=false`. Then download the three files again into an
 empty directory from the public release and repeat verification. The
-[installation instructions](../README.md#install) show how downstream users
+[installation instructions](install.md) show how downstream users
 download, verify, extract, and install the embedded Skill.
 
 ## Recover the same tag
@@ -96,6 +96,13 @@ GOWORK="$work/go.work" go test -race -cover ./...
 GOWORK="$work/go.work" go build -o "$work/viya-cli" .
 ```
 
-This cannot generate or validate the public SDK's Go checksums. Target
+The candidate SDK adds strict versioned Batch request media types and typed
+receipts, bounded media-type-aware Job Execution log reads, and read-only
+Compute file properties/content reads. The CLI detects these typed SDK methods
+at build time; with the pinned v1.1.0 module it falls back to the published
+methods and rejects invalid requests locally before any POST. Do not commit a
+local `replace` or copy the candidate code into this repository. This workspace
+validation cannot generate or validate the public SDK's Go checksums. Target
 OpenCode discovery and real Viya integration are separate from archive and
-mock acceptance. See the [target-environment matrix](../README.md#target-environment-verification-matrix).
+mock acceptance. See the
+[target-environment matrix](../README.md#target-environment-verification-matrix).

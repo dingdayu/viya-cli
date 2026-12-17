@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -21,9 +22,10 @@ func newRootCommand(ioStreams cliIO) *cobra.Command {
 		SilenceErrors: true,
 		Long: `viya-cli runs SAS programs on SAS Viya for clinical statistical programming.
 
-It supports Compute execution, local workflow plans, deployed Studio flow
-requests, Batch ODS delivery, and approved Visual Analytics dashboards. Results
-separate execution, QC, evidence, and deliverables.
+It supports Compute execution, single-file SAS workflows, project/NAS path
+resolution, deployed Studio flow requests, Batch ODS delivery, and approved
+Visual Analytics reports. Results separate execution, QC, evidence, and
+deliverables.
 
 Authentication comes from flags, environment variables, or a read-only official
 sas-viya profile cache (~/.sas). Run "viya-cli auth status" to inspect the
@@ -40,16 +42,19 @@ selected profile, endpoint, context, and token expiry without changing anything.
 	cmd.AddCommand(newRunCommand(ioStreams))
 	cmd.AddCommand(newAuthCommand(ioStreams))
 	cmd.AddCommand(newComputeCommand(ioStreams))
+	cmd.AddCommand(newWorkflowCommand(ioStreams))
+	cmd.AddCommand(newAPICommand(ioStreams))
 	cmd.AddCommand(newCASCommand(ioStreams))
 	cmd.AddCommand(newDataCommand(ioStreams))
 	cmd.AddCommand(newFilesCommand(ioStreams))
 	cmd.AddCommand(newJobsCommand(ioStreams))
 	cmd.AddCommand(newBatchCommand(ioStreams))
 	cmd.AddCommand(newSessionCommand(ioStreams))
-	cmd.AddCommand(newReportsCommand(ioStreams))
+	cmd.AddCommand(newVACommand(ioStreams))
 	cmd.AddCommand(newStudioCommand(ioStreams))
+	cmd.AddCommand(newProjectCommand(ioStreams))
+	cmd.AddCommand(newRecoverCommand(ioStreams))
 	cmd.AddCommand(newSkillsCommand(ioStreams))
-	cmd.AddCommand(newWorkflowCommand(ioStreams))
 	return cmd
 }
 
@@ -81,6 +86,8 @@ func newRunCommand(ioStreams cliIO) *cobra.Command {
 	flags.StringVar(&opts.code, "code", "", "SAS code to execute")
 	flags.StringVar(&opts.file, "file", "", "Path to a .sas file to execute, or - for stdin")
 	flags.StringVar(&opts.artifactDir, "artifact-dir", "", "Create a new run directory and write program/log/listing/result/manifest evidence")
+	flags.StringVar(&opts.projectFile, "project", "", "Project manifest used for SAS-side path bindings and client-to-Pod program path mapping")
+	flags.StringArrayVar(&opts.mounts, "mount", nil, "Map a logical storage to a local path for program/input binding (repeatable)")
 	flags.BoolVar(&opts.includeNotes, "include-notes", false, "Include NOTE lines in diagnostics")
 	flags.BoolVar(&opts.failOnWarning, "fail-on-warning", false, "Deprecated alias for --qc warnings")
 	flags.StringVar(&opts.qcPolicy, "qc", "", "QC gate: off, errors (default), warnings, or strict")
@@ -406,8 +413,16 @@ func classifyJobExecutionState(state string) string {
 func newJobsCommand(ioStreams cliIO) *cobra.Command {
 	opts := &jobsOptions{cfg: cliConfig{Timeout: 5 * time.Minute}}
 	cmd := &cobra.Command{
-		Use:   "jobs",
-		Short: "Submit and inspect Job Execution service jobs",
+		Use:   "job",
+		Short: "Submit and inspect SAS Job Execution jobs",
+		Long: `SAS Job Execution jobs.
+
+Singular "job" matches the official sas-viya job command. A definition, a
+request, a flow, and an actual run are different objects: this command submits
+or executes a persisted request by explicit ID, then inspects the resulting run.
+It does not edit definitions, deploy flows, or schedule runs. Use studio
+export-code for a .flw export; use sas-viya for official Job Flow creation and
+scheduling.`,
 	}
 	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
 	cmd.AddCommand(newJobsSubmitCommand(ioStreams, opts))
@@ -523,6 +538,39 @@ stopped.`,
 	return cmd
 }
 
+// validateJobExecutionLogContent conservatively rejects obvious non-log
+// responses that the pinned SDK exposes only as available text (for example an
+// HTTP 200 HTML login/error page). The SDK does not expose the media type on
+// JobExecutionLogInfo, so ambiguous non-HTML content cannot be proven to be a
+// SAS log by this check alone; that limitation is documented.
+func validateJobExecutionLogContent(content string) error {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	head := lower
+	if len(head) > 1024 {
+		head = head[:1024]
+	}
+	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") ||
+		strings.HasPrefix(lower, "<head") || strings.HasPrefix(lower, "<body") ||
+		(strings.Contains(head, "<html") && strings.Contains(head, "</html>")) {
+		return fmt.Errorf("job log response is an HTML document, not SAS log text")
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var payload map[string]any
+		if json.Unmarshal([]byte(trimmed), &payload) == nil {
+			for _, key := range []string{"httpStatusCode", "errorCode", "error", "message", "details"} {
+				if _, exists := payload[key]; exists {
+					return fmt.Errorf("job log response is a JSON error/message document, not SAS log text")
+				}
+			}
+		}
+	}
+	return nil
+}
+
 type jobLogResult struct {
 	OK        bool   `json:"ok"`
 	JobID     string `json:"jobId"`
@@ -555,9 +603,16 @@ to a file.`,
 				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
 			}
 			defer cancel()
-			info, err := client.GetJobExecutionJobLogInfo(ctx, id)
+			info, err := getJobExecutionJobLog(ctx, client, id)
 			if err != nil {
 				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
+			}
+			if info.Available {
+				if contentErr := validateJobExecutionLogContent(info.Content); contentErr != nil {
+					info.Available = false
+					info.Reason = contentErr.Error()
+					info.Content = ""
+				}
 			}
 			if out != "" {
 				if !info.Available {
@@ -603,7 +658,10 @@ to a file.`,
 type jobExecutionActionResult struct {
 	SchemaVersion          int             `json:"schemaVersion"`
 	OK                     bool            `json:"ok"`
+	Accepted               bool            `json:"accepted,omitempty"`
+	SubmissionStatus       string          `json:"submissionStatus,omitempty"`
 	RunID                  string          `json:"runId,omitempty"`
+	RunRecord              string          `json:"runRecord,omitempty"`
 	RequestID              string          `json:"requestId"`
 	RequestName            string          `json:"requestName,omitempty"`
 	RequestVersion         int             `json:"requestVersion,omitempty"`
@@ -639,54 +697,148 @@ This is the deployed-job path: it uses the official createJobRequestJob
 operation and does not submit inline code, replace the request, or redeploy a
 Studio .flw. Editing a flow in Studio requires redeploying it before this
 command can run the new version.`,
-		Example: `  viya-cli jobs execute --request-id 8f14e45f -o json
-  viya-cli jobs execute --request-id 8f14e45f --artifact-dir ./artifacts/flow-001`,
+		Example: `  viya-cli job execute --request-id 8f14e45f -o json
+  viya-cli job execute --request-id 8f14e45f --artifact-dir ./artifacts/flow-001`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			failureResult := func(code, phase string, err error) error {
+				return writeJobActionResult(ioStreams, opts.cfg.Output, jobExecutionActionResult{
+					SchemaVersion: cliResultSchemaVersion, RequestID: requestID,
+					Error: err.Error(), ErrorCode: code, Phase: phase,
+					SubmissionStatus: submissionNotSubmitted,
+					QC:               qcSummary{Policy: qcPolicyErrors, Status: qcNotRun},
+					Evidence:         evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+				})
+			}
 			if err := requireFlag("request-id", requestID); err != nil {
-				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+				return failureResult("usage.invalid_input", "usage", err)
 			}
 			policy, err := normalizeQCPolicy(qcPolicy, false)
 			if err != nil {
-				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+				return failureResult("usage.invalid_qc_policy", "usage", err)
 			}
 			artifact, err := prepareArtifactDir(artifactDir)
 			if err != nil {
-				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+				return writeJobActionResult(ioStreams, opts.cfg.Output, jobExecutionActionResult{
+					SchemaVersion: cliResultSchemaVersion, RequestID: requestID,
+					Error: err.Error(), ErrorCode: "artifact.preflight_failed", Phase: "artifacts",
+					SubmissionStatus: submissionNotSubmitted,
+					QC:               qcSummary{Policy: policy, Status: qcNotRun}, Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+				})
 			}
 			if artifact != nil {
 				defer artifact.Close()
 				artifactDir = artifact.Dir
 			}
+			runID := newRunID()
+			recordDir := ""
+			if artifact != nil {
+				runID = artifact.RunID
+				recordDir = artifact.Dir
+			}
+			recorder, recordErr := newRunRecorder(recordDir, "job-execute", runID)
+			if recordErr != nil {
+				return writeJobActionResult(ioStreams, opts.cfg.Output, jobExecutionActionResult{
+					SchemaVersion: cliResultSchemaVersion, RunID: runID, RequestID: requestID,
+					Error: recordErr.Error(), ErrorCode: "record.failed", Phase: "record",
+					SubmissionStatus: submissionNotSubmitted,
+					QC:               qcSummary{Policy: policy, Status: qcNotRun}, Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+				})
+			}
+			_ = recorder.Update(func(record *runRecord) {
+				record.Backend = "job-execution"
+				record.Phase = "read_request"
+				record.QCPolicy = policy
+				record.Source = runSource{Operation: "job-execute", RequestID: requestID}
+				record.ArtifactDir = recordDir
+			})
 			client, ctx, cancel, cfg, err := newConfiguredClientContext(cmd.Context(), opts.cfg)
 			if err != nil {
-				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
+				_ = recorder.Update(func(record *runRecord) {
+					record.Environment.Endpoint = normalizeEndpoint(cfg.BaseURL)
+					record.Environment.Profile = cfg.Profile
+					record.Phase = "auth"
+					record.ErrorCode = "auth.failed"
+					record.Error = err.Error()
+				})
+				return writeJobActionResult(ioStreams, cfg.Output, jobExecutionActionResult{
+					SchemaVersion: cliResultSchemaVersion, RunID: runID, RunRecord: recorder.Path(), RequestID: requestID,
+					Error: err.Error(), ErrorCode: "auth.failed", Phase: "auth",
+					SubmissionStatus: submissionNotSubmitted,
+					QC:               qcSummary{Policy: policy, Status: qcNotRun}, Evidence: evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+				})
 			}
 			defer cancel()
+			_ = recorder.Update(func(record *runRecord) {
+				record.Environment.Endpoint = normalizeEndpoint(cfg.BaseURL)
+				record.Environment.Profile = cfg.Profile
+				record.Environment.Backend = "job-execution"
+				record.Environment.ContextID = cfg.ContextID
+				record.Environment.ContextName = cfg.ContextName
+				record.Phase = "read_request"
+			})
+			result := jobExecutionActionResult{
+				SchemaVersion:    cliResultSchemaVersion,
+				RunID:            runID,
+				RunRecord:        recorder.Path(),
+				SubmissionStatus: submissionNotSubmitted,
+				RequestID:        requestID,
+				QC:               qcSummary{Policy: policy, Status: qcNotRun},
+				Evidence:         evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+				ArtifactDir:      artifactDir,
+			}
 
 			request, err := client.GetJobExecutionRequest(ctx, requestID)
 			if err != nil {
-				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
+				result.Error = err.Error()
+				result.ErrorCode = "request.unreadable"
+				result.Phase = "read_request"
+				_ = recorder.Update(func(record *runRecord) {
+					record.Phase = result.Phase
+					record.ErrorCode = result.ErrorCode
+					record.Error = result.Error
+				})
+				return writeJobActionResult(ioStreams, cfg.Output, result)
 			}
-			result := jobExecutionActionResult{
-				SchemaVersion:       cliResultSchemaVersion,
-				RunID:               artifactRunID(artifact),
-				RequestID:           request.ID,
-				RequestName:         request.Name,
-				RequestVersion:      request.Version,
-				RequestModifiedTime: formatOptionalTime(request.ModifiedTimeStamp),
-				QC:                  qcSummary{Policy: policy, Status: qcNotRun},
-				Evidence:            evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
-				ArtifactDir:         artifactDir,
-			}
+			result.RequestID = request.ID
+			result.RequestName = request.Name
+			result.RequestVersion = request.Version
+			result.RequestModifiedTime = formatOptionalTime(request.ModifiedTimeStamp)
 			if result.RequestID == "" {
 				result.RequestID = requestID
 			}
+			if err := recorder.Update(func(record *runRecord) {
+				record.Source.RequestID = result.RequestID
+				record.Source.RequestVersion = request.Version
+				record.IDs.RequestID = result.RequestID
+				record.Environment.Backend = "job-execution"
+				record.Status = submissionSubmitting
+				record.Phase = "submit"
+			}); err != nil {
+				result.Error = err.Error()
+				result.ErrorCode = "record.failed"
+				result.Phase = "record"
+				result.Status = statusUnknown
+				result.SubmissionStatus = submissionNotSubmitted
+				return writeJobActionResult(ioStreams, cfg.Output, result)
+			}
 			job, err := client.SubmitJobExecutionRequest(ctx, requestID)
 			if err != nil {
+				submitStatus := classifySubmitError(err)
 				result.Error = err.Error()
 				result.ErrorCode = "submit.failed"
+				if submitStatus == submissionRejected {
+					result.ErrorCode = "submit.rejected"
+				}
 				result.Phase = "submit"
+				result.Status = statusUnknown
+				result.SubmissionStatus = submitStatus
+				_ = recorder.Update(func(record *runRecord) {
+					record.Status = submitStatus
+					record.Phase = "submit"
+					record.ErrorCode = result.ErrorCode
+					record.Error = result.Error
+				})
 				return writeJobActionResult(ioStreams, cfg.Output, result)
 			}
 			result.JobID = job.ID
@@ -695,10 +847,50 @@ command can run the new version.`,
 			if strings.TrimSpace(job.ID) == "" {
 				result.OK = false
 				result.Status = statusUnknown
+				result.SubmissionStatus = submissionUnknown
 				result.ErrorCode = "submit.missing_job_id"
 				result.Phase = "submit"
 				result.Error = "the Job Execution service accepted the request but did not return a job ID; no job can be queried and this is not a successful submission"
+				_ = recorder.Update(func(record *runRecord) {
+					record.Status = submissionUnknown
+					record.Phase = "submit"
+					record.ErrorCode = result.ErrorCode
+					record.Error = result.Error
+				})
 				return writeJobActionResult(ioStreams, cfg.Output, result)
+			}
+			result.Accepted = true
+			result.SubmissionStatus = submissionAccepted
+			if err := recorder.Update(func(record *runRecord) {
+				record.IDs.JobID = result.JobID
+				record.IDs.RequestID = result.RequestID
+				record.State = result.State
+				record.Status = submissionAccepted
+				record.Phase = "execute"
+			}); err != nil {
+				result.Error = err.Error()
+				result.ErrorCode = "record.failed"
+				result.Phase = "record"
+				result.OK = false
+				return writeJobActionResult(ioStreams, cfg.Output, result)
+			}
+			if artifact != nil {
+				checkpoint := map[string]any{
+					"kind":        "job-execution-request",
+					"runId":       runID,
+					"requestId":   requestID,
+					"jobId":       job.ID,
+					"state":       job.State,
+					"submittedAt": time.Now().UTC().Format(time.RFC3339),
+				}
+				if checkpointErr := writeRunCheckpoint(artifact.Dir, "submitted-job", checkpoint); checkpointErr != nil {
+					result.Error = "write submission checkpoint: " + checkpointErr.Error()
+					result.ErrorCode = "record.failed"
+					result.Phase = "record"
+					result.OK = false
+					_ = recorder.Update(func(record *runRecord) { record.ErrorCode = result.ErrorCode; record.Error = result.Error })
+					return writeJobActionResult(ioStreams, cfg.Output, result)
+				}
 			}
 
 			result.RequestVersionSource = "pre-submit-read"
@@ -719,7 +911,7 @@ command can run the new version.`,
 
 			if !wait {
 				if isTerminalJobExecutionState(result.State) {
-					return finishJobExecution(ioStreams, client, cfg, artifact, request, &result, policy, "not-waited")
+					return finishJobExecution(ioStreams, client, cfg, artifact, recorder, request, &result, policy, "not-waited")
 				}
 				result.OK = true
 				result.Status = statusAccepted
@@ -742,12 +934,23 @@ command can run the new version.`,
 				result.ErrorCode = "execute.wait_failed"
 				result.Phase = "execute"
 				result.Error = "wait did not complete: " + waitErr.Error()
-				result.Warnings = append(result.Warnings, "local wait stopped; the remote Job Execution job may still be running. Re-query with `viya-cli jobs status --id "+job.ID+"`; this CLI did not cancel the remote job")
+				result.SubmissionStatus = submissionAccepted
+				if isTerminalJobExecutionState(result.State) {
+					result.SubmissionStatus = submissionRemoteTerminated
+				}
+				result.Warnings = append(result.Warnings, "local wait stopped; the remote Job Execution job may still be running. Re-query with `viya-cli recover --run-record "+recorder.Path()+"`; this CLI did not cancel the remote job")
 				result.Evidence.Log = newEvidencePart(evidenceNotRequested)
 				result.Evidence.Listing = newEvidencePart(evidenceNotRequested)
+				_ = recorder.Update(func(record *runRecord) {
+					record.State = result.State
+					record.Status = result.SubmissionStatus
+					record.Phase = result.Phase
+					record.ErrorCode = result.ErrorCode
+					record.Error = result.Error
+				})
 				return writeJobActionResultWithArtifacts(ioStreams, cfg.Output, artifact, request, &result, viya.JobExecutionLogInfo{})
 			}
-			return finishJobExecution(ioStreams, client, cfg, artifact, request, &result, policy, "waited")
+			return finishJobExecution(ioStreams, client, cfg, artifact, recorder, request, &result, policy, "waited")
 		},
 	}
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Persisted Job Execution request ID (not a job name)")
@@ -760,7 +963,7 @@ command can run the new version.`,
 
 // finishJobExecution reads the final job record and log, classifies execution
 // and QC separately, and never turns an accepted or unknown state into success.
-func finishJobExecution(ioStreams cliIO, client *viya.Client, cfg cliConfig, artifact *artifactSession, request viya.JobExecutionRequest, result *jobExecutionActionResult, policy string, waitMode string) error {
+func finishJobExecution(ioStreams cliIO, client *viya.Client, cfg cliConfig, artifact *artifactSession, recorder *runRecorder, request viya.JobExecutionRequest, result *jobExecutionActionResult, policy string, waitMode string) error {
 	readCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	info, infoErr := client.GetJobExecutionJob(readCtx, result.JobID)
@@ -772,24 +975,42 @@ func finishJobExecution(ioStreams cliIO, client *viya.Client, cfg cliConfig, art
 	} else {
 		result.Warnings = append(result.Warnings, "get job: "+infoErr.Error())
 	}
-	var logInfo viya.JobExecutionLogInfo
-	logInfo, logErr := client.GetJobExecutionJobLogInfo(readCtx, result.JobID)
+	logRecord, logErr := getJobExecutionJobLog(readCtx, client, result.JobID)
+	logInfo := viya.JobExecutionLogInfo{
+		JobID: logRecord.JobID, State: logRecord.State, Location: logRecord.Location,
+		Available: logRecord.Available, Content: logRecord.Content, Reason: logRecord.Reason,
+	}
 	if logErr != nil {
 		result.Warnings = append(result.Warnings, "get log: "+logErr.Error())
 		result.Evidence.Log = newEvidencePart(evidenceMissing)
 		result.Evidence.Log.Error = logErr.Error()
-	} else if logInfo.Available {
-		status := evidenceComplete
-		if strings.TrimSpace(logInfo.Content) == "" {
-			status = evidenceEmpty
+	} else if logRecord.Available {
+		if contentErr := validateJobExecutionLogContent(logRecord.Content); contentErr != nil {
+			result.Evidence.Log = newEvidencePart(evidenceMissing)
+			result.Evidence.Log.Error = contentErr.Error()
+			result.Warnings = append(result.Warnings, "job log rejected as non-log content: "+contentErr.Error())
+			logRecord.Available = false
+			logRecord.Reason = contentErr.Error()
+			logRecord.Content = ""
+			logInfo.Available = false
+			logInfo.Reason = logRecord.Reason
+			logInfo.Content = ""
+		} else {
+			status := evidenceComplete
+			if strings.TrimSpace(logRecord.Content) == "" {
+				status = evidenceEmpty
+			}
+			result.Evidence.Log = evidenceTextPart(logRecord.Content, status, "job-logLocation")
+			if logRecord.UsedBounded {
+				result.Evidence.Log.Source = "job-logLocation-bounded"
+			}
 		}
-		result.Evidence.Log = evidenceTextPart(logInfo.Content, status, "job-logLocation")
 	} else {
 		result.Evidence.Log = newEvidencePart(evidenceMissing)
-		result.Evidence.Log.Error = logInfo.Reason
-		result.Warnings = append(result.Warnings, "job log unavailable: "+logInfo.Reason)
+		result.Evidence.Log.Error = logRecord.Reason
+		result.Warnings = append(result.Warnings, "job log unavailable: "+logRecord.Reason)
 	}
-	result.Diagnostics = mergeDiagnostics(nil, parseSASDiagnostics(logInfo.Content, false), false)
+	result.Diagnostics = mergeDiagnostics(nil, parseSASDiagnostics(logRecord.Content, false), false)
 	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
 	if infoErr == nil && info.Error != nil && info.Error.Message != "" && result.Status == statusSucceeded {
 		result.Status = statusFailed
@@ -813,6 +1034,32 @@ func finishJobExecution(ioStreams cliIO, client *viya.Client, cfg cliConfig, art
 		result.Phase = "execute"
 		result.Error = fmt.Sprintf("job %s did not reach a verified terminal state (last state %q)", result.JobID, result.State)
 	}
+	result.SubmissionStatus = submissionAccepted
+	if isTerminalJobExecutionState(result.State) {
+		result.SubmissionStatus = submissionRemoteTerminated
+	}
+	if recorder != nil {
+		if err := recorder.Update(func(record *runRecord) {
+			record.IDs.JobID = result.JobID
+			record.IDs.RequestID = result.RequestID
+			record.State = result.State
+			record.Status = result.SubmissionStatus
+			record.Phase = result.Phase
+			record.ErrorCode = result.ErrorCode
+			record.Error = result.Error
+			record.Warnings = result.Warnings
+			record.QCPolicy = policy
+			record.LogSHA256 = result.Evidence.Log.SHA256
+		}); err != nil {
+			result.Warnings = append(result.Warnings, "run record could not be updated: "+err.Error())
+			if result.ErrorCode == "" {
+				result.ErrorCode = "record.failed"
+				result.Phase = "record"
+				result.Error = err.Error()
+			}
+			result.OK = false
+		}
+	}
 	return writeJobActionResultWithArtifacts(ioStreams, cfg.Output, artifact, request, result, logInfo)
 }
 
@@ -822,11 +1069,12 @@ func writeJobActionResultWithArtifacts(ioStreams cliIO, output string, artifact 
 		if artifactErr != nil {
 			result.ArtifactError = artifactErr.Error()
 			result.OK = false
-			result.ErrorCode = "artifact.failed"
-			result.Phase = "artifacts"
 			if result.Error == "" {
 				result.Error = artifactErr.Error()
+				result.ErrorCode = "artifact.failed"
+				result.Phase = "artifacts"
 			} else {
+				result.Warnings = append(result.Warnings, "artifact persistence failed: "+artifactErr.Error())
 				result.Error += "; artifacts: " + artifactErr.Error()
 			}
 		} else {
@@ -870,6 +1118,18 @@ func newJobsRequestCommand(ioStreams cliIO, opts *jobsOptions) *cobra.Command {
 }
 
 func writeJobActionResult(ioStreams cliIO, output string, result jobExecutionActionResult) error {
+	if result.SubmissionStatus == "" {
+		result.SubmissionStatus = submissionNotSubmitted
+	}
+	if result.QC.Policy == "" {
+		result.QC.Policy = qcPolicyErrors
+		if result.QC.Status == "" {
+			result.QC.Status = qcNotRun
+		}
+	}
+	if result.Evidence.Log.Status == "" {
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
+	}
 	output, err := normalizeOutput(output)
 	if err != nil {
 		return err
@@ -927,7 +1187,7 @@ func readInputFile(path string, stdin io.Reader) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func addConfigFlags(flags *pflag.FlagSet, cfg *cliConfig) {
+func addConnectionFlags(flags *pflag.FlagSet, cfg *cliConfig) {
 	flags.Var(&trackedString{target: &cfg.BaseURL, set: &cfg.BaseURLSet}, "base-url", "SAS Viya base URL")
 	flags.Var(&trackedString{target: &cfg.ClientID}, "client-id", "OAuth client ID")
 	flags.Var(&trackedString{target: &cfg.ClientSecret, set: &cfg.ClientSecretSet}, "client-secret", "OAuth client secret")
@@ -939,6 +1199,10 @@ func addConfigFlags(flags *pflag.FlagSet, cfg *cliConfig) {
 	flags.Var(&trackedString{target: &cfg.CAFile, set: &cfg.CAFileSet}, "ca-cert", "PEM CA bundle for an enterprise TLS endpoint (TLS verification stays enabled)")
 	flags.BoolVar(&cfg.DisableOfficialCache, "no-official-cache", false, "Do not read the official sas-viya profile cache")
 	flags.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "Maximum time to wait for SAS Viya API calls")
+}
+
+func addConfigFlags(flags *pflag.FlagSet, cfg *cliConfig) {
+	addConnectionFlags(flags, cfg)
 	flags.StringVarP(&cfg.Output, "output", "o", "text", "Output format: text or json")
 }
 
@@ -964,11 +1228,17 @@ func (f casTableFlags) require() error {
 	return requireFlag("table", f.table)
 }
 
-func newReportsCommand(ioStreams cliIO) *cobra.Command {
+func newVACommand(ioStreams cliIO) *cobra.Command {
 	opts := &reportsOptions{cfg: cliConfig{Timeout: 5 * time.Minute}}
 	cmd := &cobra.Command{
-		Use:   "reports",
-		Short: "List and inspect Visual Analytics reports",
+		Use:   "va",
+		Short: "SAS Visual Analytics reports",
+		Long: `SAS Visual Analytics reports.
+
+"dashboard" is a business description of a report presentation, not a separate
+command or resource type. Resource identifiers stay reportId, and the REST
+resource is a report. Visual Analytics output is not a substitute for a
+validated ODS TFL deliverable.`,
 	}
 	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
 	cmd.AddCommand(newReportsListCommand(ioStreams, opts))
