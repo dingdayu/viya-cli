@@ -20,6 +20,14 @@
   the job/session/file-set IDs and last state, then re-query.
 - Do not automatically resubmit a job whose side effects are unknown; a lost
   submission response is `submission_unknown`, not an invitation to retry.
+- `api` requests still require user authorization for the target deployment and
+  method. It never follows service/OAuth redirects or retries writes; pagination
+  next links are validated before each request. A successful `api` call is not
+  job completion, QC, or delivery evidence. Treat raw responses and `--include`
+  headers as possible sensitive data; stderr only reports categories, numeric
+  status/local standard phrase, and page locations, never server reason phrases
+  or response bodies. Terminal safety applies only to actual TTYs; pipes, files,
+  and empty devices remain byte-exact.
 - Use `recover --run-record` for read-only recovery in the original
   endpoint/project/backend; it may use a new local NAS mapping but must never
   silently change tenant, project, backend, or IDs. By-ID commands are manual

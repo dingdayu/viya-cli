@@ -95,6 +95,8 @@ true.
 Endpoint and authentication are selected as one group. A profile token is never
 sent to a different explicit endpoint. Ambiguous profiles, missing profiles,
 corrupt cache files, and expired tokens fail with redacted, actionable errors.
+A profile/endpoint mismatch diagnostic omits the raw endpoint URL (including
+user info, credentials, query strings, and fragments) before any request.
 When the endpoint and credentials are both supplied explicitly, the official
 `~/.sas` cache is not read, so an unrelated corrupt cache cannot override the
 explicit group. Cached tokens and expiry are taken from the same source; a
@@ -129,11 +131,95 @@ contexts, the CLI stops instead of choosing the first one.
 | Review Studio-generated code | `studio export-code` | Writes code only; never executes |
 | Create a report from an approved template | `va plan` / `va create` | Visual Analytics report operations |
 | Render a report | `va preview` | PNG/PDF, optional object scope |
+| Call another authenticated Viya REST endpoint | `api <endpoint>` | Single HTTP exchange or serial GET pagination; not job/QC/delivery evidence |
 
 `run` and `workflow run` use Compute sessions. `job` uses Job Execution.
 `batch` needs a Batch context and file set and cannot share WORK or macros. `va`
 writes SAS Visual Analytics reports, not ODS TFL files. `workflow check/run` is
-the only public multi-step SAS orchestration entry.
+the only public multi-step SAS orchestration entry. `api` is an escape hatch
+for Viya REST endpoints not covered by a dedicated command.
+
+## Authenticated REST requests (`api`)
+
+`viya-cli api <endpoint>` sends an authenticated request using the same profile,
+endpoint, OAuth token provider, CA bundle, timeout, and exit-code conventions as
+the other commands. It does not require a Compute context, write run records or
+evidence, or register `-o`; stdout is the service response or the explicit
+formatting output. A successful `api` call proves only that the HTTP exchange
+and selected output mode succeeded, not that a SAS job completed, QC passed, or
+a deliverable was produced.
+
+```bash
+# Query with an explicit method; fields become query parameters for -X GET
+viya-cli api reports/reports --profile demo -X GET \
+  -F limit=20 -f 'filter=eq(name,"Example report")'
+
+# Inspect status and headers without printing the body
+viya-cli api files/files/example-id -i --silent
+
+# Stream raw bytes unchanged; check the exit code in scripts
+viya-cli api files/files/example-id/content > example.bin
+
+# Follow Viya rel=next links and format each page with built-in jq
+viya-cli api reports/reports -X GET -F limit=50 --paginate --jq '.items[].name'
+
+# Wrap complete collection pages in one array instead of merging items
+viya-cli api reports/reports -X GET --paginate --slurp
+
+# Format with a Go template
+viya-cli api reports/reports -X GET --paginate \
+  --template '{{range .items}}{{.name}}{{"\n"}}{{end}}'
+```
+
+- The endpoint is a service path (leading `/` optional); full URLs, `//host`,
+  fragments, and path traversal are rejected. A gateway path prefix in
+  `--base-url` is prepended and the same normalized base URL is used for OAuth
+  token requests and service requests, with or without a trailing `/`. Request
+  fields without an explicit `-X` infer
+  `POST`, so query examples always state `-X GET`; non-GET fields without
+  `--input` become a JSON body, while `--input FILE`/`-` streams the exact body
+  and puts any fields in the query. `-F` supports `true`/`false`/`null`/JSON
+  integer types, `@file`/`@-` text, `key[sub]=value`, repeated `key[]=value`,
+  and explicit empty `key[]`; duplicate/conflicting structures fail before any
+  request. `--include` filters sensitive response headers and `--silent` keeps
+  errors and exit codes. `--silent` still streams and discards response bodies
+  under the command timeout/cancellation so stalls or truncated bodies fail;
+  legal bodyless responses (HEAD/204) succeed. HTTP 401/403 keeps exit code 3
+  and reports both the status and body read failure; error diagnostics use the
+  numeric status and local standard phrase, never a server-provided reason
+  phrase (`--include` still prints the response status line). Terminal finish
+  diagnostics (for example a trailing incomplete UTF-8 sequence) are appended
+  and never replace an earlier HTTP/read error or its exit code; a finish-only
+  failure returns 1.
+- Service and OAuth requests never follow redirects, and write requests are not
+  retried. Pagination is GET-only, follows body `links` `rel=next` (`href`, then
+  `uri`) or HTTP `Link` `rel="next"`, validates same-origin and configured-path
+  prefix targets before the next request, rejects loops/multiple targets, and
+  enforces `--max-pages` (default 1000) and a 32 MiB page limit. Each page keeps
+  the complete Viya collection object; `--slurp` wraps pages without merging
+  `items`. Partial page output on a later failure is possible; check the exit
+  code.
+- Terminal protection applies only to an actual TTY, not every character
+  device. Output is validated across the entire stream (raw bodies, `--jq`
+  string results, template output, and `--include` server fields) with UTF-8
+  handled across read boundaries; unsafe binary/terminal control content is
+  refused instead of written, while files, pipes, and empty devices keep exact
+  bytes. Streaming errors distinguish response read timeout, cancellation,
+  truncation, and stdout write failure.
+- `--jq` (built-in gojq, no external `jq` process) and `--template` (Go
+  `text/template`, no GitHub-specific helpers) format only successful JSON
+  responses, per page when paginating, and validate syntax before the request.
+  `--jq` evaluation uses the command timeout/cancellation context. Templates
+  classify JSON numbers by numeric value (`2.0`/`2e0` are integers): values that
+  are integers in the signed 64-bit range become `int64`; ordinary non-integer
+  decimals use `float64` semantics when finite and not underflowing to zero.
+  Out-of-range integers (including exponent forms) and overflowing/underflowing
+  decimals stay exact original text and fail numeric comparisons instead of
+  silently rounding (jq and raw output number semantics are unchanged). They are
+  mutually exclusive and cannot be
+  combined with `--include`, `--silent`, or `--slurp`. Empty/HEAD/204 responses
+  skip formatting. Caching, automatic redirect following, and complex
+  object-array field shorthand are out of scope.
 
 ## Run, QC, and evidence
 
@@ -602,7 +688,10 @@ reinstall is idempotent. OpenCode discovers directory skills as
 - Exit codes: 0 pass, 1 general failure, 2 usage/preflight, 3 authentication,
   4 QC gate, 5 artifact/evidence.
 - Raw file content (for example `files download` and `job log` default) is not
-  a structured JSON result.
+  a structured JSON result. `api` does not use `result.schema.json`; it emits the
+  raw response bytes (or `--include` headers and `--jq`/`--template` output).
+  Exit codes are 0 for HTTP 2xx, 2 for local usage/input errors, 3 for
+  authentication/config failures or HTTP 401/403, and 1 otherwise.
 
 ## Run records and read-only recovery
 
@@ -731,6 +820,7 @@ must still be verified on the target SAS Viya version, license, and permissions:
 | Project/NAS mapping and discovery | Segment-based client↔Pod mapping for Windows drive/UNC/Linux NFS, nested roots, boundaries, symlinks, spaces/`+`/non-ASCII, conflicts, no-mount reference, row-free CSV/XLSX discovery | Actual SMB/NFS mount semantics, Windows case behavior, SAS `sas7bdat` probe on authorized environment |
 | Run records and recovery | Pre-POST `submitting` persistence, rejected vs unknown, process kill after POST, durable IDs, missing-endpoint/wrong-backend zero-request validation, running vs failed-complete recovery, SYSCC/policy reuse and legacy no-QC fabrication, per-node log/listing persistence and `--include-output`, NAS original-hash comparison/first-read distinction, artifact write failure, legacy NAS-log record recovery, workflow record/workflow-file identity, verify-only vs `deliver: local` recovery and changed-hash dual observation, candidate-SDK Compute file read/recovery, no second POST on recovery | Recovery against real retained sessions/file sets and target endpoint identity |
 | Result contract | JSON schema for run/workflow/Batch/job/recover/project and actual mocked outputs validated, including `source`, `logDiscovery`, `reference`/`ambiguous` evidence, `deliveryStatus`/`deliveryPath`/`sourceSessionId`, `recoveredPath`; preflight error JSON | Any deployment-specific additional media/error fields |
+| REST `api` | Method inference/override, query encoding/order, gateway prefix with normalized OAuth/service base URL, JSON field types/conflicts, binary/file/stdin streaming, include/silent header filtering, profile/CA/OAuth reuse, OAuth and service redirect refusal, pagination link sources/loops/limits/partial output, actual-TTY whole-stream protection including split UTF-8 and formatted/include output with pipe/file/empty-device byte preservation, silent body read failures and distinct stream errors, 401/403 body failure exit-code preservation, local standard status diagnostics, built-in `--jq` timeout/cancellation and value-based `--template` number rules, exit codes, local HTTP/TLS/PTY mocks | Viya media types and collection `links` shapes, server redirects/authorization behavior, and endpoint permissions on the target deployment |
 | Synthetic study | Actual CSV/XLSX snapshots, expected cells, SAP 4 subjects/8 visits, workflow example binds table/listing/cells and `qc.sas` writes `qc-result.csv` with its PASS/FAIL conclusion while independently recomputing table denominators and listing cells from raw snapshots; denominator source matches raw demographics; Go expected-file checks are auxiliary | Real SAS execution of the ODS and QC programs (including tampered denominator/visit/missing-value negative runs and generated `qc-result.csv`), visual review of ODS output, comparison with official `sas-viya` on the same synthetic task |
 | Windows | CI build/vet/test plus path/mount unit tests | Native install and a mounted-drive plan run (deployment matrix; local cross-build is not native CI) |
 | Studio code export | Request/response contract, empty-code refusal, no execution | `getGeneratedCode` availability, path semantics, reading-session side effects |

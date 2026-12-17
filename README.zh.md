@@ -57,7 +57,7 @@ viya-cli --ca-cert /etc/pki/enterprise-ca.pem run --file program.sas
 
 `auth status` 在本地校验 endpoint URL、CA 和凭证组，不发网络请求；分别报告 `configParseable`、`ready` 和 `remoteVerified`。缺少 endpoint 或凭证时配置可解析但未就绪，并返回非零认证退出码。`--check` 调用官方 `/identities/users/@currentUser`，不会把目录列表第一项当作当前用户，也不要求目录查询权限。只有 `remoteVerified=true` 才表示 token 已被远端接受。
 
-endpoint 和认证来源按整组选择，不会把某个 profile 的缓存 token 发往另一个显式 endpoint。profile 缺失、多 profile 歧义、配置损坏、token 过期都会给出脱敏、可行动的错误。endpoint 与凭证都显式提供时不读取官方 `~/.sas` 缓存，无关坏缓存不能覆盖显式认证组。缓存 token 与 expiry 必须同源；legacy 布局的 token 不会借用官方 profile 的 expiry。password grant 是否可用取决于部署的 SAS Logon 配置。TLS 校验始终开启，`--ca-cert` 同时作用于 OAuth token 请求和 Viya API 调用。
+endpoint 和认证来源按整组选择，不会把某个 profile 的缓存 token 发往另一个显式 endpoint。profile 缺失、多 profile 歧义、配置损坏、token 过期都会给出脱敏、可行动的错误；profile 与 endpoint 不匹配的错误会在构造处省略原始 endpoint（包括 URL 用户信息、凭证、查询串和片段），且不会发出服务或 OAuth 请求。endpoint 与凭证都显式提供时不读取官方 `~/.sas` 缓存，无关坏缓存不能覆盖显式认证组。缓存 token 与 expiry 必须同源；legacy 布局的 token 不会借用官方 profile 的 expiry。password grant 是否可用取决于部署的 SAS Logon 配置。TLS 校验始终开启，`--ca-cert` 同时作用于 OAuth token 请求和 Viya API 调用。
 
 只读发现 Compute context：
 
@@ -83,8 +83,40 @@ viya-cli compute contexts -o json
 | 审阅 Studio 生成的代码 | `studio export-code` | 只写代码，不执行 |
 | 从批准模板创建报表 | `va plan` / `va create` | Visual Analytics 报表操作 |
 | 渲染报表 | `va preview` | PNG/PDF，可指定对象范围 |
+| 调用其他需要认证的 Viya REST 接口 | `api <endpoint>` | 单次 HTTP 请求或串行 GET 分页；不代表作业、QC 或交付证据 |
 
-`run` 和 `workflow run` 使用 Compute session；`job` 使用 Job Execution；`batch` 需要 Batch context 和 file set，不能共享 WORK 或宏；`va` 写 SAS Visual Analytics 报表，不是 ODS TLF 文件。`workflow check/run` 是唯一公开的 SAS 多步骤编排入口。
+`run` 和 `workflow run` 使用 Compute session；`job` 使用 Job Execution；`batch` 需要 Batch context 和 file set，不能共享 WORK 或宏；`va` 写 SAS Visual Analytics 报表，不是 ODS TLF 文件。`workflow check/run` 是唯一公开的 SAS 多步骤编排入口。`api` 用于现有专用命令尚未覆盖的 Viya REST 接口。
+
+## 已认证 REST 请求（`api`）
+
+`viya-cli api <endpoint>` 复用现有 profile、endpoint、OAuth token provider、CA、超时和退出码约定发送认证请求。它不需要 Compute context，不写运行记录或证据，也不注册 `-o`；stdout 是服务原始响应或显式格式化结果。`api` 成功只表示 HTTP 交换和所选输出模式成功，不代表 SAS 作业已完成、QC 已通过或已产生交付物。
+
+```bash
+# 查询显式声明方法；-X GET 时字段成为查询参数
+viya-cli api reports/reports --profile demo -X GET \
+  -F limit=20 -f 'filter=eq(name,"Example report")'
+
+# 只查看状态行和响应头
+viya-cli api files/files/example-id -i --silent
+
+# 原样输出原始字节；脚本需检查退出码
+viya-cli api files/files/example-id/content > example.bin
+
+# 跟随 Viya rel=next 链接，并用内置 jq 逐页格式化
+viya-cli api reports/reports -X GET -F limit=50 --paginate --jq '.items[].name'
+
+# 用外层数组汇总完整集合页，而不合并 items
+viya-cli api reports/reports -X GET --paginate --slurp
+
+# 使用 Go 模板格式化
+viya-cli api reports/reports -X GET --paginate \
+  --template '{{range .items}}{{.name}}{{"\n"}}{{end}}'
+```
+
+- endpoint 是服务路径（前导 `/` 可省略）；拒绝完整 URL、`//host`、片段和路径穿越。`--base-url` 中的网关路径前缀会被保留并前置，OAuth token 请求与服务请求使用同一规范化 base URL（带不带尾随 `/` 结果一致）。未显式指定 `-X` 时带字段会推断为 `POST`，因此查询示例一律写 `-X GET`；非 GET/HEAD 带字段且无 `--input` 时生成 JSON 请求体，而 `--input FILE`/`-` 原样流式发送请求体并把字段放进查询串。`-F` 支持 `true`/`false`/`null`/JSON 整数类型、`@file`/`@-` 文本、`key[sub]=value`、重复 `key[]=value` 和显式空数组 `key[]`；重复/冲突结构在发请求前报错。`--include` 不输出敏感响应头，`--silent` 保留错误和退出码；`--silent` 仍按超时/取消约束流式读取并丢弃正文，正文停顿或截断会失败，合法无正文（HEAD/204）正常成功。收到 HTTP 401/403 后即使正文超时、取消或截断仍返回退出码 3，并同时报告状态和正文读取失败；错误诊断只使用数字状态码与本地标准短语，不复述服务端 reason phrase（`--include` 仍输出响应状态行）。终端收尾诊断（如输出结尾有未完成 UTF-8 字符）只追加，不覆盖已取得的 HTTP/读取错误及退出码；原本无请求错误时独立收尾错误返回 1。
+- 服务请求和 OAuth 请求都不跟随重定向，写请求不自动重试。分页仅用于 GET，优先读取正文 `links` 的 `rel=next`（先 `href` 后 `uri`），缺省读取 HTTP `Link` 的 `rel="next"`；下一目标必须同源且位于配置前缀内，否则在下一次请求前报错。循环、多个不同 next 目标、非法链接均报错；`--max-pages` 默认 1000，单页读取上限 32 MiB。默认每页保留完整 Viya 集合对象，`--slurp` 只汇总页、不合并 `items`。后续页失败时可能已输出部分页面，脚本必须检查退出码。
+- 只有实际 TTY 启用终端输出防护，不会把所有字符设备当作终端；终端输出会持续检查整条输出流（原始响应、`--jq` 字符串结果、模板输出及 `--include` 服务端字段），跨读取边界处理 UTF-8，发现二进制或终端控制内容时拒绝写出；文件、管道和空设备仍保持原有字节。流式错误区分响应读取超时、取消、截断与 stdout 写入失败。
+- `--jq` 使用内置 gojq（不调用外部 `jq` 进程），`--template` 使用 Go `text/template`（不含 GitHub 专用辅助函数）；两者只处理成功的 JSON 响应，分页时逐页处理，并在发送请求前校验语法。`--jq` 求值遵循命令超时与取消。模板按数值判断整数（`2.0`、`2e0` 也按整数处理）：带符号 64 位范围内的整数值转为 `int64`；普通非整数小数在可有限表示为 `float64` 且不下溢为 0 时使用浮点语义；超出范围的整数（含指数形式）以及上溢或下溢为 0 的小数保留精确原文，比较失败而不是静默舍入（不改变 jq 和原始输出数字语义）。两者互斥，且不能与 `--include`、`--silent`、`--slurp` 同用；无正文、HEAD、204 响应跳过格式化。缓存、自动跟随重定向和复杂对象数组字段简写不在本次范围。
 
 ## 运行、QC 与证据
 
@@ -241,7 +273,7 @@ viya-cli skills install --dir ./skills
 - `submissionStatus` 区分 `not_submitted`、`submitting`、`submission_rejected`、`accepted`、`submission_unknown` 和 `remote_terminated`。`recoveryStatus` 区分 `query_succeeded`、`still_running`、`execution_failed_evidence_complete`、`incomplete` 和 `submission_unknown`。不能只看 `ok`，同时检查 `status`、`qc.status`、`evidence.*.status`、`deliverables`、`sourceVerification`、`recoveryStatus`、`limitations`、`errorCode` 和 `phase`。
 - 诊断分开 `logLine` 与 `sourceFile`/`sourceLine`；后续错误不覆盖较早的执行或收集原因。
 - 退出码：0 通过，1 一般失败，2 用法/预检，3 认证，4 QC 门禁，5 制品/证据。
-- 原始文件流（例如 `files download`、默认 `job log`）不是结构化 JSON 结果。
+- 原始文件流（例如 `files download`、默认 `job log`）不是结构化 JSON 结果。`api` 不使用 `result.schema.json`，直接输出原始响应字节（或 `--include` 状态行/响应头及 `--jq`/`--template` 结果）；退出码为 HTTP 2xx 时 0、本地参数/输入错误 2、认证/配置失败或 HTTP 401/403 为 3，其余为 1。
 
 ## 运行记录与只读恢复
 
@@ -289,6 +321,7 @@ viya-cli recover --run-record ./artifacts/tlf-001 \
 | 项目/NAS 映射与数据发现 | Windows 盘符/UNC/Linux NFS 按路径段 client↔Pod 映射、嵌套根、边界、符号链接、空格/`+`/非 ASCII、冲突、无挂载引用、无记录行 CSV/XLSX 发现 | 真实 SMB/NFS 挂载语义、Windows 大小写行为、授权环境上的 SAS `sas7bdat` 探查 |
 | 运行记录与恢复 | POST 前 `submitting` 持久化、明确拒绝/未知区分、POST 后杀进程、ID 持久化、缺 endpoint/错后端零请求校验、运行中/失败证据完整/不完整恢复、SYSCC 与策略复用及旧记录不伪造 QC、逐节点日志落盘与 `--include-output`、NAS 原哈希比较/首次读取区分、写盘失败、历史 NAS 日志记录恢复、Workflow 记录与 workflow 文件身份校验、仅核验不落盘/`deliver: local` 恢复/哈希变化双观测、候选 SDK Compute 文件读取/恢复、恢复无第二次 POST | 真实保留 session/file set 的恢复与目标端点身份 |
 | 结果契约 | run/workflow/Batch/job/recover/project 的 JSON schema 与真实 mock 输出校验，含 `source`、`logDiscovery`、`reference`/`ambiguous` 证据、`deliveryStatus`/`deliveryPath`/`sourceSessionId`、`recoveredPath`；预检失败 JSON | 部署相关额外媒体/错误字段 |
+| REST `api` | 方法推断/覆盖、查询编码与顺序、网关前缀与 OAuth/服务同规范化 base URL、JSON 字段类型/冲突、二进制/文件/stdin 流式传输、include/silent 响应头过滤、profile/CA/OAuth 复用、OAuth 与服务重定向拒绝、分页链接来源/循环/上限/部分输出、仅真实 TTY 的整条输出流防护（含跨块 UTF-8、格式化/响应头与管道/文件/空设备字节保真）、silent 正文读取失败与流式错误区分、401/403 正文失败保留退出码、本地标准状态诊断、内置 `--jq` 超时/取消与按数值判断的 `--template` 数字规则、退出码、本地 HTTP/TLS/PTY mock | 目标部署的 Viya 媒体类型与集合 `links` 形态、服务重定向/授权行为及接口权限 |
 | 合成研究 | 实际 CSV/XLSX 快照、期望 cells、SAP 4 受试者/8 访视；workflow 示例绑定 table/listing/cells，`qc.sas` 独立重算表格分母与 listing cells、比较实际 cells 并写出带 PASS/FAIL 结论的 `qc-result.csv`；分母来源与 Raw demographics 一致；Go 期望文件校验仅作辅助 | 真实 SAS 执行 ODS 和 QC 程序（含分母/访视值/缺失值篡改负例与生成的 `qc-result.csv`）、ODS 视觉复核、与官方 `sas-viya` 执行同一合成任务的对比 |
 | Windows | CI 构建/vet/单测及路径/挂载单测 | 实机安装与映射盘运行（部署验收；本地交叉编译不等于原生 CI） |
 | Studio 代码导出 | 请求/响应契约、空代码拒绝、不执行 | `getGeneratedCode` 可用性、路径语义、读取会话副作用 |

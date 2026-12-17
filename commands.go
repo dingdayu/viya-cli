@@ -43,6 +43,7 @@ selected profile, endpoint, context, and token expiry without changing anything.
 	cmd.AddCommand(newAuthCommand(ioStreams))
 	cmd.AddCommand(newComputeCommand(ioStreams))
 	cmd.AddCommand(newWorkflowCommand(ioStreams))
+	cmd.AddCommand(newAPICommand(ioStreams))
 	cmd.AddCommand(newCASCommand(ioStreams))
 	cmd.AddCommand(newDataCommand(ioStreams))
 	cmd.AddCommand(newFilesCommand(ioStreams))
@@ -1186,7 +1187,7 @@ func readInputFile(path string, stdin io.Reader) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func addConfigFlags(flags *pflag.FlagSet, cfg *cliConfig) {
+func addConnectionFlags(flags *pflag.FlagSet, cfg *cliConfig) {
 	flags.Var(&trackedString{target: &cfg.BaseURL, set: &cfg.BaseURLSet}, "base-url", "SAS Viya base URL")
 	flags.Var(&trackedString{target: &cfg.ClientID}, "client-id", "OAuth client ID")
 	flags.Var(&trackedString{target: &cfg.ClientSecret, set: &cfg.ClientSecretSet}, "client-secret", "OAuth client secret")
@@ -1198,6 +1199,10 @@ func addConfigFlags(flags *pflag.FlagSet, cfg *cliConfig) {
 	flags.Var(&trackedString{target: &cfg.CAFile, set: &cfg.CAFileSet}, "ca-cert", "PEM CA bundle for an enterprise TLS endpoint (TLS verification stays enabled)")
 	flags.BoolVar(&cfg.DisableOfficialCache, "no-official-cache", false, "Do not read the official sas-viya profile cache")
 	flags.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "Maximum time to wait for SAS Viya API calls")
+}
+
+func addConfigFlags(flags *pflag.FlagSet, cfg *cliConfig) {
+	addConnectionFlags(flags, cfg)
 	flags.StringVarP(&cfg.Output, "output", "o", "text", "Output format: text or json")
 }
 

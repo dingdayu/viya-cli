@@ -6,20 +6,23 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
 
 ## Repository map
 
-- `main.go` and `commands.go`: root executable and command registration. Keep
-  the root build and install entry point working.
+- `main.go`, `commands.go`, and `api_command.go`: root executable, command
+  registration, and the authenticated REST `api` command (raw streaming,
+  validated Viya pagination, built-in `--jq`/`--template`). Keep the root build
+  and install entry point working.
 - `auth.go`, `config.go`, `context.go`: credentials, profile selection, and
   Compute contexts. The official `sas-viya` profile cache is read-only.
-- `run.go`, `workflow_command.go`, `plan_check.go`, `plan_run.go`,
-  `plan_delivery.go`, `session.go`: Compute execution, the single-file
-  `workflow` command (the only public multi-step SAS orchestrator), directory
-  preparation, SDK Compute file identity/reads, verify-vs-local delivery, and
-  recovery. `internal/plan` holds the pure normalized DAG/schema logic; `internal/workflow` parses `sas-workflow` v1 and
-  normalizes it into that shared plan without a second scheduler;
-  `internal/project` holds the machine-independent project manifest and storage
-  mapping (including segment-based client↔Pod path resolution). `workflow` is
-  distinct from both Studio `.flw` and server-side Job Flow. Job Execution
-  commands are registered in `commands.go`.
+- `workflow_command.go`, `workflow.schema.json`, `internal/workflow`: the
+  public `workflow check` and `workflow run` commands and the `sas-workflow` v1
+  format. `workflow` is the only public multi-step SAS orchestrator and is
+  distinct from Studio `.flw` and server-side Job Flow. Job Execution commands
+  are registered in `commands.go`.
+- `run.go`, `plan_check.go`, `plan_run.go`, `plan_delivery.go`, `session.go`:
+  Compute execution, directory preparation, session handling, and workflow
+  verification and delivery. `internal/plan` holds the shared internal DAG and
+  validation logic used after workflow normalization. `internal/project` holds
+  the machine-independent project manifest and storage mapping (including
+  segment-based client↔Pod path resolution).
 - `batch.go`, `batch_log.go`, `batch_nas.go`, `deliverables.go`, `studio.go`,
   `reports_va.go`, `project_command.go`: Batch file sets, default independent
   SAS log discovery, `--rem-log-path` v2 semantics, deliverables, Studio export,
@@ -39,14 +42,14 @@ use the [clinical-stats Skill](skills/clinical-stats/SKILL.md).
 - `internal/project/discovery.go`, `internal/project/conflicts.go`: row-free
   CSV/XLSX discovery and resolved path-conflict checks (server/local aliases,
   writers, prefixes).
-- Root `*_test.go` files: local HTTP contracts and binary tests. `examples/`
-  contains synthetic inputs (`project.yaml`, `workflow.yaml`, `raw/`,
-  `expected/`, `sas/`). `skills.go` embeds `skills/clinical-stats/`. `synthetic_examples_test.go`,
-  `clinical_delivery_test.go`, `workflow_test.go`,
-  `workflow_convergence_test.go`, `plan_delivery_test.go`, and
-  `result_contract_test.go` cover the synthetic drill, delivery gates, workflow
-  conditions/acceptance/scope/recovery, run records/recovery, and actual-output
-  schema validation.
+- Root `*_test.go` files: local HTTP contracts and binary tests.
+  `workflow_mock_test.go` provides shared workflow HTTP mocks.
+  `workflow_test.go` and `workflow_convergence_test.go` cover conditions,
+  acceptance, execution scope, and recovery. `clinical_delivery_test.go`,
+  `plan_delivery_test.go`, and `result_contract_test.go` cover delivery gates
+  and actual-output schema validation. `synthetic_examples_test.go` exercises
+  the synthetic inputs in `examples/`. `skills.go` embeds
+  `skills/clinical-stats/`.
 
 ## Build and verify
 
@@ -55,8 +58,9 @@ From the repo root, verify the published dependency with
 script sets `GOWORK=off` internally, checks the SDK pin in `go.mod` (currently
 `go-viya v1.1.0`), and needs Go, Bash, and `jq`.
 
-For changes that use or affect unpublished SDK capabilities, also verify with
-the candidate SDK. Use `go env GOWORK` and
+For changes that use or affect unpublished SDK capabilities, or modify shared
+SDK client or token setup, also verify with the candidate SDK. Use
+`go env GOWORK` and
 `go list -m -json github.com/dingdayu/go-viya` to confirm that the workspace
 selects the intended local SDK checkout. If needed, set up a temporary
 workspace using [the candidate SDK instructions](docs/release.md#candidate-development-before-the-sdk-is-published).

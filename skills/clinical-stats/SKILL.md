@@ -56,10 +56,14 @@ files without `--force`.
 | Review Studio-generated SAS | `studio export-code` | Writes code only; does not execute or deploy |
 | Create an approved report | `va plan` then `va create` | Template derivation with changeData |
 | Render a report | `va preview` | PNG/PDF; async is reported as pending |
+| Call another authenticated REST endpoint | `api <endpoint>` | Escape hatch for uncovered services; raw/format output; not job/QC/delivery evidence |
 
 Do not treat these commands as interchangeable. `run` and `workflow run` use
 Compute sessions; `job` uses Job Execution; `batch` uses a Batch context and a
-file set; `va` writes SAS Visual Analytics reports, not ODS TLF files.
+file set; `va` writes SAS Visual Analytics reports, not ODS TLF files. `api`
+succeeds only for the HTTP exchange and selected output mode; use explicit
+`-X GET` for queries (fields infer `POST`), and check exit codes because
+paginated output can be partial after a later failure.
 
 ## Authentication and environment
 

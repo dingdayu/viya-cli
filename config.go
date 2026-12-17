@@ -72,22 +72,32 @@ func newConfiguredClient(cfg cliConfig) (*viya.Client, context.Context, context.
 	return newConfiguredClientContext(context.Background(), cfg)
 }
 
-func newConfiguredClientContext(parent context.Context, cfg cliConfig) (*viya.Client, context.Context, context.CancelFunc, cliConfig, error) {
+// resolveConnectionConfig resolves profile, endpoint, credentials, and CA
+// settings without creating a network client. It is shared by the SDK-backed
+// commands and `api`.
+func resolveConnectionConfig(cfg cliConfig) (cliConfig, *tls.Config, error) {
 	resolved, warnings, err := resolveConfig(cfg)
 	if err != nil {
-		return nil, nil, nil, resolved, authErrorf(err)
+		return resolved, nil, authErrorf(err)
 	}
 	resolved.Warnings = append(resolved.Warnings, warnings...)
 	if strings.TrimSpace(resolved.BaseURL) == "" {
-		return nil, nil, nil, resolved, authErrorf(fmt.Errorf("SAS Viya base URL is required; use --base-url, VIYA_BASE_URL, or an official sas-viya profile with sas-endpoint"))
+		return resolved, nil, authErrorf(fmt.Errorf("SAS Viya base URL is required; use --base-url, VIYA_BASE_URL, or an official sas-viya profile with sas-endpoint"))
 	}
 	if resolved.TokenExpired {
-		return nil, nil, nil, resolved, authErrorf(fmt.Errorf("the selected cached token expired at %s; obtain a fresh token for this endpoint", resolved.TokenExpiry))
+		return resolved, nil, authErrorf(fmt.Errorf("the selected cached token expired at %s; obtain a fresh token for this endpoint", resolved.TokenExpiry))
 	}
-
 	tlsConfig, err := loadCAConfig(resolved.CAFile)
 	if err != nil {
-		return nil, nil, nil, resolved, authErrorf(err)
+		return resolved, nil, authErrorf(err)
+	}
+	return resolved, tlsConfig, nil
+}
+
+func newConfiguredClientContext(parent context.Context, cfg cliConfig) (*viya.Client, context.Context, context.CancelFunc, cliConfig, error) {
+	resolved, tlsConfig, err := resolveConnectionConfig(cfg)
+	if err != nil {
+		return nil, nil, nil, resolved, err
 	}
 	provider, err := resolved.tokenProviderWithTLS(tlsConfig)
 	if err != nil {
@@ -221,7 +231,10 @@ func resolveConfig(cfg cliConfig) (cliConfig, []string, error) {
 	// cached bearer to another deployment.
 	if profile.Name != "" && profile.Endpoint != "" && endpoint != "" && !sameEndpoint(profile.Endpoint, endpoint) {
 		if cfg.ProfileSet || cfg.EndpointSource == "cli" || cfg.EndpointSource == "env" {
-			return cfg, warnings, fmt.Errorf("profile %q is bound to a different SAS Viya endpoint than the selected %q; refusing to mix profile %q with another environment. Run the official sas-viya login for this endpoint, pass --access-token explicitly, or pass --profile for the matching endpoint", profile.Name, endpoint, profile.Name)
+			// Do not echo either endpoint here: URLs may contain user info,
+			// credentials, queries, or fragments. Keep the actionable profile
+			// mismatch diagnostic compact and redacted.
+			return cfg, warnings, fmt.Errorf("profile %q is bound to a different SAS Viya endpoint than the selected endpoint; refusing to mix profile %q with another environment. Run the official sas-viya login for this endpoint, pass --access-token explicitly, or pass --profile for the matching endpoint", profile.Name, profile.Name)
 		}
 	}
 
@@ -440,6 +453,17 @@ func (c cliConfig) tokenProvider() (viya.TokenProvider, error) {
 }
 
 func (c cliConfig) tokenProviderWithTLS(tlsConfig *tls.Config) (viya.TokenProvider, error) {
+	var tokenClient *http.Client
+	if tlsConfig != nil {
+		tokenClient = &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig.Clone()}}
+	}
+	return c.tokenProviderWithHTTPClient(tokenClient)
+}
+
+// tokenProviderWithHTTPClient creates the configured SDK token provider while
+// allowing callers to supply the token HTTP client (for TLS or redirect
+// policy). Passing nil preserves the SDK default client.
+func (c cliConfig) tokenProviderWithHTTPClient(tokenClient *http.Client) (viya.TokenProvider, error) {
 	if c.AccessToken != "" {
 		return staticTokenProvider(c.AccessToken), nil
 	}
@@ -448,9 +472,8 @@ func (c cliConfig) tokenProviderWithTLS(tlsConfig *tls.Config) (viya.TokenProvid
 		return nil, err
 	}
 	tokenOptions := []viya.TokenProviderOption{}
-	if tlsConfig != nil {
-		client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig.Clone()}}
-		tokenOptions = append(tokenOptions, viya.WithTokenHTTPClient(client))
+	if tokenClient != nil {
+		tokenOptions = append(tokenOptions, viya.WithTokenHTTPClient(tokenClient))
 	}
 	if c.ClientSecret != "" && c.Username == "" && c.Password == "" {
 		return viya.NewClientCredentialsTokenProviderWithOptions(c.ClientID, c.ClientSecret, baseURL, tokenOptions...)

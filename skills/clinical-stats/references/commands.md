@@ -8,6 +8,7 @@ evidence and deliverables where present, then `errorCode` and `phase` on failure
 | Command | Purpose |
 | --- | --- |
 | `auth status [--check]` | Read-only profile/endpoint/auth/expiry summary; `--check` uses `@currentUser` |
+| `api <endpoint>` | Authenticated REST escape hatch for endpoints without a dedicated command; raw bytes/`--include`/`--silent` or built-in `--jq`/`--template`; GET pagination (`--paginate`, `--slurp`, `--max-pages`) follows validated same-origin prefix `rel=next` links; never follows redirects or retries writes; same normalized base URL for OAuth/service including gateway prefixes; terminal output checked across the entire stream; `--silent` still reads bodies; success is not job/QC/delivery evidence |
 | `compute contexts` | Read-only Compute context discovery |
 | `run --file/--code` | One synchronous Compute execution with diagnostics/QC, run record, and artifacts |
 | `workflow check/run --file workflow.yaml` | Only public multi-step SAS orchestrator: single-file `sas-workflow` version 1 offline preflight or full delivery; `--target` selects one step plus required upstream; `workflow --help` stays short |
@@ -63,6 +64,25 @@ emit raw log content; avoid putting full logs into an Agent transcript.
 - A same-origin asynchronous preview is pending with a job reference; it is not
   an accepted report.
 - Visual Analytics filters are not supported by the preview command.
+- `api` is not a workflow/orchestration substitute: its success only means the
+  HTTP exchange and selected output mode succeeded. Query examples must use
+  explicit `-X GET`; fields infer `POST`. `--jq`/`--template` are built in
+  (gojq / Go `text/template`), validate syntax before requesting, format only
+  successful JSON (per page when paginating), and cannot be combined with
+  `--include`, `--silent`, or `--slurp`. `--jq` honors command timeout and
+  cancellation. Templates classify numbers by value (`2.0`/`2e0` are integers):
+  signed 64-bit integers become `int64`, ordinary non-integer decimals use
+  `float64` when finite and not underflowing to zero, and out-of-range or
+  underflowing values stay exact text with explicit comparison failure rather
+  than rounding. `--silent` still reads response bodies so read failures are
+  reported; HTTP 401/403 keeps exit code 3 with both status and body failure.
+  Terminal finish diagnostics append to and never replace an earlier HTTP/read
+  error or exit code. stderr uses local standard status phrases, never server
+  reason phrases (`--include` still prints the status line). Terminal protection
+  applies only to an actual TTY; files, pipes, and empty devices keep exact
+  bytes. Pagination
+  can emit partial pages before a later failure; scripts must check the exit
+  code. No cache, redirect following, or complex object-array shorthand.
 - Batch, Compute, and workflow recovery never resubmit a job or dispatch an
   unrun workflow step.
 - `verify: reference` outputs are server references; they are not byte-verified
