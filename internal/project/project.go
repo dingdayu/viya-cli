@@ -569,7 +569,13 @@ func verifySymlinkWithin(root, local string) error {
 	if err != nil {
 		return fmt.Errorf("resolve symlink %s: %w", local, err)
 	}
-	_, ok, withinErr := ClientPathWithin(root, evaluated)
+	// Resolve the root too so a symlinked root (or a Windows short path) does
+	// not make an in-root file appear to escape its own mount.
+	evaluatedRoot := root
+	if resolvedRoot, rootErr := filepath.EvalSymlinks(root); rootErr == nil {
+		evaluatedRoot = resolvedRoot
+	}
+	_, ok, withinErr := ClientPathWithin(evaluatedRoot, evaluated)
 	if withinErr != nil {
 		return withinErr
 	}
